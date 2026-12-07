@@ -144,3 +144,7 @@ def run() -> None:
         allowed_updates=Update.ALL_TYPES,
         drop_pending_updates=False,
     )
+
+
+if __name__ == "__main__":
+    run()

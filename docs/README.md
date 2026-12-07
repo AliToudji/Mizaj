@@ -8,6 +8,7 @@
 - [دليل الوكلاء](../AGENTS.md)
 - [دليل Git وسير العمل](git-workflow.md)
 - [سياسة التوثيق](documentation.md)
+- [بوت تلغرام](telegram-bot.md)
 - [قالب قرار معماري (ADR)](adr/0000-template.md)
 - [دليل المساهمة](../CONTRIBUTING.md)
 
@@ -20,6 +21,8 @@
 | `docs/git-workflow.md` | الفروع، الـ commits، الـ PRs، المراجعة، والدمج |
 | `docs/documentation.md` | متى وكيف نكتب الوثائق |
 | `docs/adr/` | قرارات معمارية موثقة |
+| `docs/adr/0001-telegram-bot-stack.md` | قرار بنية بوت تلغرام (Python + PostgreSQL) |
+| `docs/telegram-bot.md` | تشغيل بوت تلغرام، أزراره، نموذج بياناته، ونشره |
 | `docs/product/` | الرؤية، النطاق، المستخدمون، والمتطلبات |
 | `docs/architecture/` | التصميم، نموذج البيانات، والحدود التقنية |
 | `docs/api/` | عقود واجهات البرمجة عند إضافتها |

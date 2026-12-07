@@ -1,0 +1,35 @@
+[Unit]
+Description=Mizaj Telegram Bot
+Documentation=https://github.com/AliToudji/Mizaj/blob/main/docs/telegram-bot.md
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+WorkingDirectory=/opt/mizaj-bot
+EnvironmentFile=/etc/mizaj-bot/bot.env
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/mizaj-bot/.venv/bin/python -m bot.main
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+# Hardening: the bot only needs outbound network and read-only application files.
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+UMask=0077
+LimitNOFILE=4096
+
+[Install]
+WantedBy=multi-user.target

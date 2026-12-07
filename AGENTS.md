@@ -48,15 +48,26 @@
 ├── PROJECT.md                  # تعريف المشروع والنطاق
 ├── AGENTS.md                   # هذا الملف
 ├── CONTRIBUTING.md             # دليل المساهمة
+├── README.md                   # نظرة عامة وتشغيل سريع
+├── requirements.txt            # اعتماديات بوت تلغرام
 ├── .env.example                # نموذج متغيرات البيئة (بدون أسرار)
+├── bot/                        # بوت تلغرام (Python)
+│   ├── main.py                 # نقطة التشغيل ودورة الحياة
+│   ├── handlers.py             # معالجات الأزرار والرسائل
+│   ├── repository.py           # استعلامات PostgreSQL
+│   └── migrations/             # ترحيلات SQL
+├── tests/                      # اختبارات unittest
+├── deploy/                     # systemd وinstaller
 ├── .github/
 │   └── pull_request_template.md
 └── docs/
     ├── README.md               # فهرس الوثائق
+    ├── telegram-bot.md         # دليل البوت والتشغيل
     ├── git-workflow.md         # Git والمراجعة والدمج
     ├── documentation.md        # سياسة التوثيق
     └── adr/
-        └── 0000-template.md    # قالب القرار المعماري
+        ├── 0000-template.md    # قالب القرار المعماري
+        └── 0001-telegram-bot-stack.md
 ```
 
 ### قواعد المسارات
@@ -441,12 +452,12 @@ refactor(business): extract contact validation
 ## 13. حالة المشروع الحالية
 
 - **المرحلة:** تأسيس (Pre-MVP).
-- **الكود:** لا يوجد كود تطبيق بعد.
-- **الوثائق:** PROJECT.md، AGENTS.md، CONTRIBUTING.md، وسياسات Git والتوثيق.
-- **البنية التقنية:** لم تُعتمد بعد؛ أي اختيار يحتاج ADR.
-- **البوت:** `@Mizaj_review_bot` قيد التجهيز.
+- **الكود:** بوت تلغرام Python في `bot/`، واختبارات في `tests/`، ونشر في `deploy/`.
+- **الوثائق:** PROJECT.md، AGENTS.md، CONTRIBUTING.md، سياسات Git والتوثيق، ودليل بوت تلغرام.
+- **البنية التقنية:** بوت تلغرام معتمد بـ Python 3.12 + PostgreSQL ([ADR-0001](docs/adr/0001-telegram-bot-stack.md))؛ واجهة Mini App لم تُعتمد بعد.
+- **البوت:** `@Mizaj_review_bot` يعمل على السيرفر عبر `mizaj-bot.service`.
 - **الفرع الرئيسي:** `main` محمي، والدفع المباشر ممنوع.
-- **التالي:** اعتماد ADR للبنية، ثم نموذج البيانات، ثم المصادقة، ثم أول تدفق نشر عمل.
+- **التالي:** اعتماد ADR للواجهة، ثم تدفق إنشاء العمل، ثم البحث والتقييمات ولوحة الإدارة.
 
 ---
 

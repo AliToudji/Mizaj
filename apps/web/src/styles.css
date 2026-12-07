@@ -389,8 +389,6 @@ ol {
   position: fixed;
   inset: 0;
   z-index: 90;
-  display: flex;
-  justify-content: flex-end;
 }
 
 .drawer-overlay {
@@ -402,9 +400,11 @@ ol {
 }
 
 .drawer {
-  position: relative;
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
   width: min(86vw, 356px);
-  height: 100%;
   background: var(--wa-surface);
   display: flex;
   flex-direction: column;
@@ -2158,9 +2158,9 @@ ol {
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  min-width: 72px;
-  flex: 1;
-  padding: 10px 6px 8px;
+  min-width: 88px;
+  flex: 0 0 auto;
+  padding: 10px 12px 8px;
   border-radius: 14px;
   background: var(--wa-surface);
   border: 1px solid var(--wa-border);
@@ -2169,6 +2169,15 @@ ol {
   font-weight: 700;
   color: var(--wa-text-2);
   transition: transform 0.15s var(--ease);
+}
+
+.contact-actions:has(.contact-action:only-child) .contact-action {
+  flex: 1;
+  flex-direction: row;
+  justify-content: center;
+  gap: 10px;
+  min-height: 58px;
+  font-size: 13px;
 }
 
 .contact-action:hover {

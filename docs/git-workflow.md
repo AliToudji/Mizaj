@@ -124,6 +124,35 @@ refactor(business): extract contact validation
 
 ## 4. قبل فتح Pull Request
 
+### 4.1 قراءة حالة الريبو الإلزامية
+
+جميع أعضاء الفريق يستخدمون **نفس حساب GitHub**، لذلك يجب قراءة حالة المستودع قبل أي رفع، وليس فقط قبل فتح الـ PR:
+
+```bash
+git fetch --all --prune
+git status
+git log --oneline --decorate -10 origin/main
+git branch -r
+gh pr list --state open --limit 50
+gh pr status
+```
+
+قبل كل push:
+
+```bash
+git fetch origin
+git log --oneline HEAD..origin/main
+git diff --stat origin/main...HEAD
+git log --oneline HEAD..origin/<branch>
+```
+
+- إذا كان `origin/main` متقدمًا، حدّث فرعك عبر `git rebase origin/main`.
+- لا ترفع إذا كان الفرع البعيد يحتوي commits لا تملكها محليًا.
+- لا تستخدم `git push --force`؛ يُسمح بـ `--force-with-lease` لفرعك الخاص فقط بعد `git fetch`.
+- عند وجود تعارض أو تداخل محتمل، توقف ونسّق في الـ Issue أو الـ PR.
+
+### 4.2 قائمة ما قبل الـ PR
+
 - راجع تغييراتك بنفسك عبر `git diff`.
 - شغّل الاختبارات وفحص الأنواع والـ lint المتاحة.
 - حدّث الوثائق ذات الصلة داخل `docs/`.
@@ -145,6 +174,7 @@ refactor(business): extract contact validation
 - استخدم Draft PR أثناء العمل.
 - لا تدمج PR فيه تعارضات أو فحوصات فاشلة.
 - لا تدمج PR دون توثيق التغيير أو توضيح سبب عدم الحاجة إليه.
+- بسبب الحساب المشترك: اقرأ حالة الريبو قبل الرفع واتبع قائمة [4.1](#41-قراءة-حالة-الريبو-الإلزامية).
 
 ### المراجعة
 
@@ -187,6 +217,7 @@ git branch -d feat/12-business-search
 
 ### ضوابط إلزامية
 
+- اقرأ حالة الريبو قبل أي رفع واتبع قائمة [4.1](#41-قراءة-حالة-الريبو-الإلزامية).
 - لا تضع التوكن أو بيانات الاعتماد في المستودع أو وصف الـ PR أو المحادثات.
 - احتفظ بالتوكن في مدير كلمات مرور أو ملف بصلاحية `0600`، ودوّره عند تغيير الأعضاء أو الاشتباه في تسريب.
 - استخدم أقل صلاحيات ممكنة، ويفضّل Fine-grained token مخصصًا لهذا المستودع.
@@ -251,6 +282,8 @@ Co-authored-by: Name <email>
 
 ```bash
 # بدء عمل جديد
+git fetch --all --prune
+gh pr list --state open
 git switch main
 git pull --ff-only
 git switch -c feat/12-business-search

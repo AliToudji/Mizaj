@@ -1,0 +1,51 @@
+# ============================================================
+#  Ali Mizaj — ملفات لا يجب رفعها إلى المستودع
+# ============================================================
+
+# الأسرار وبيانات الاعتماد
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+asynctric_user
+asynctric_agent
+asynctric_prompt
+
+# الاعتماديات
+node_modules/
+.pnpm-store/
+vendor/
+
+# مخرجات البناء
+dist/
+build/
+out/
+.next/
+.nuxt/
+coverage/
+*.tsbuildinfo
+
+# السجلات والملفات المؤقتة
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+tmp/
+temp/
+.cache/
+
+# محررات وأنظمة
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+
+# قواعد بيانات محلية
+*.sqlite
+*.sqlite3
+*.db

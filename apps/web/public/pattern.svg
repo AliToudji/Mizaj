@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="220" viewBox="0 0 220 220">
+  <g fill="none" stroke="#008069" stroke-width="1.2" opacity="0.055">
+    <path d="M28 38c0-5 4-9 9-9h18c5 0 9 4 9 9v11c0 5-4 9-9 9H44l-8 7v-7h-1c-5 0-7-4-7-9V38Z"/>
+    <circle cx="38" cy="43" r="1.6" fill="#008069" stroke="none"/>
+    <circle cx="46" cy="43" r="1.6" fill="#008069" stroke="none"/>
+    <circle cx="54" cy="43" r="1.6" fill="#008069" stroke="none"/>
+    <path d="M122 32h22l-3 24h-16l-3-24Z"/>
+    <path d="M127 32c0-4 3-7 6-7s6 3 6 7"/>
+    <path d="M170 96c0-6 5-11 11-11s11 5 11 11c0 8-11 17-11 17s-11-9-11-17Z"/>
+    <circle cx="181" cy="95" r="3.4"/>
+    <path d="M48 112c0-3 2-5 5-5h14c3 0 5 2 5 5v8c0 3-2 5-5 5H53c-3 0-5-2-5-5v-8Z"/>
+    <path d="M53 117h10M53 121h7"/>
+    <path d="M112 150l3.2 6.6 7.2 1-5.2 5.1 1.2 7.2-6.4-3.4-6.4 3.4 1.2-7.2-5.2-5.1 7.2-1L112 150Z"/>
+    <path d="M28 176c0-4 3-7 7-7h18c4 0 7 3 7 7v10c0 4-3 7-7 7H35c-4 0-7-3-7-7v-10Z"/>
+    <path d="M34 181h18M34 186h12"/>
+    <path d="M160 172c0-5 4-9 9-9h14c5 0 9 4 9 9v9c0 5-4 9-9 9h-4l-7 6v-6h-3c-5 0-9-4-9-9v-9Z"/>
+    <path d="M170 178h12M170 183h8"/>
+  </g>
+</svg>

@@ -1,0 +1,97 @@
+[
+  {
+    "name": "مسجد عبد القادر الجيلاني",
+    "kind": "place",
+    "category": "معالم سياحية",
+    "city": "أدرار",
+    "description": "مسجد جامع بارز في مدينة أدرار، عُرف بهذا الاسم نسبة إلى الشيخ عبد القادر الجيلاني. التُقطت الصورة خلال الفيضان الذي شهدته المدينة في 30 سبتمبر 2018.",
+    "address": "وسط مدينة أدرار",
+    "latitude": 27.8743211,
+    "longitude": -0.2889211,
+    "sourceId": "File:Adrar Algeria.jpg",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Adrar_Algeria.jpg",
+    "attribution": "الموقع: © مساهمو OpenStreetMap (ODbL 1.0). الصورة: Karim CHERIFI — Wikimedia Commons (CC BY-SA 4.0).",
+    "image": {
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Adrar%20Algeria.jpg?width=1280",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Karim CHERIFI — Wikimedia Commons",
+      "caption": "مسجد عبد القادر الجيلاني في أدرار"
+    }
+  },
+  {
+    "name": "المكتبة الرئيسية للمطالعة العمومية",
+    "kind": "place",
+    "category": "ثقافة ومكتبات",
+    "city": "أدرار",
+    "description": "المكتبة الرئيسية للمطالعة العمومية في أدرار، فضاء ثقافي للقراءة والأنشطة الموجّهة للعائلات والشباب.",
+    "address": "وسط مدينة أدرار",
+    "latitude": 27.877814,
+    "longitude": -0.288916,
+    "sourceId": "File:Adrar - la bibliothèque مكتبة ادرار.jpg",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Adrar_-_la_biblioth%C3%A8que_%D9%85%D9%83%D8%AA%D8%A8%D8%A9_%D8%A7%D8%AF%D8%B1%D8%A7%D8%B1.jpg",
+    "attribution": "الصورة: habib kaki 2 — Wikimedia Commons (ملكية عامة).",
+    "image": {
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Adrar%20-%20la%20biblioth%C3%A8que%20%D9%85%D9%83%D8%AA%D8%A8%D8%A9%20%D8%A7%D8%AF%D8%B1%D8%A7%D8%B1.jpg?width=1280",
+      "license": "Public domain",
+      "attribution": "habib kaki 2 — Wikimedia Commons",
+      "caption": "المكتبة الرئيسية للمطالعة العمومية في أدرار"
+    }
+  },
+  {
+    "name": "بوابة تيميمون — ساحة الشهداء",
+    "kind": "place",
+    "category": "معالم سياحية",
+    "city": "أدرار",
+    "description": "بوابة على الطراز المعماري التواتي في ساحة الشهداء بأدرار، تقع على الطريق المؤدي نحو تيميمون.",
+    "address": "ساحة الشهداء، أدرار",
+    "latitude": 27.872832,
+    "longitude": -0.286553,
+    "sourceId": "File:Adrar Gate of Timimoun in Martyrs Square.jpg",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Adrar_Gate_of_Timimoun_in_Martyrs_Square.jpg",
+    "attribution": "الصورة: Trabelsiismail — Wikimedia Commons (CC BY-SA 4.0).",
+    "image": {
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Adrar%20Gate%20of%20Timimoun%20in%20Martyrs%20Square.jpg?width=1280",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Trabelsiismail — Wikimedia Commons",
+      "caption": "بوابة تيميمون في ساحة الشهداء بأدرار"
+    }
+  },
+  {
+    "name": "قصر تامنطيت",
+    "kind": "place",
+    "category": "معالم سياحية",
+    "city": "تامنطيت",
+    "description": "قصر قديم في تامنطيت يجسّد العمارة الطينية التقليدية في توات، وتُظهر الصورة أحد أزقته وأسواره.",
+    "address": "تامنطيت، أدرار",
+    "latitude": 27.7613,
+    "longitude": -0.2658,
+    "sourceId": "File:Ksar de Tamentit 01.jpg",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Ksar_de_Tamentit_01.jpg",
+    "attribution": "الصورة: Benzita Abdelhadi — Wikimedia Commons (CC BY-SA 4.0). الإحداثيات تقريبية لوسط القصر.",
+    "image": {
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Ksar%20de%20Tamentit%2001.jpg?width=1280",
+      "license": "CC BY-SA 4.0",
+      "attribution": "Benzita Abdelhadi — Wikimedia Commons",
+      "caption": "قصر تامنطيت"
+    }
+  },
+  {
+    "name": "كهوف الشارف",
+    "kind": "place",
+    "category": "معالم طبيعية",
+    "city": "تيموكتن",
+    "description": "تشكيلات صخرية وكهوف طبيعية في منطقة تيموكتن، تقع ضمن المشهد الصحراوي جنوب ولاية أدرار.",
+    "address": "تيموكتن، أدرار",
+    "latitude": 27.01486111,
+    "longitude": 1.02636111,
+    "sourceId": "File:Aoulef.jpg",
+    "sourceUrl": "https://commons.wikimedia.org/wiki/File:Aoulef.jpg",
+    "attribution": "الصورة: Abbas Adrar — Wikimedia Commons (CC BY-SA 3.0).",
+    "image": {
+      "url": "https://commons.wikimedia.org/wiki/Special:FilePath/Aoulef.jpg?width=1280",
+      "license": "CC BY-SA 3.0",
+      "attribution": "Abbas Adrar — Wikimedia Commons",
+      "caption": "كهوف الشارف في تيموكتن"
+    }
+  }
+]

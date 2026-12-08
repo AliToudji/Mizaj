@@ -2,6 +2,14 @@
 
 هذا المجلد هو المصدر الرسمي لتوثيق المشروع. كل تغيير مؤثر يجب أن يحدّث الوثائق ذات الصلة في نفس الـ Pull Request.
 
+## الروابط الحية
+
+| الخدمة | الرابط |
+| --- | --- |
+| التطبيق | <https://mizaj.asynctric.cc.cd> |
+| الـ API | <https://mizaj-api.asynctric.cc.cd/health> |
+| البوت | <https://t.me/Mizaj_review_bot> |
+
 ## ابدأ من هنا
 
 - [تعريف المشروع والنطاق](../PROJECT.md)
@@ -20,13 +28,18 @@
 | `AGENTS.md` | قواعد عمل الوكلاء، Git، الأمان، والتسليم |
 | `docs/git-workflow.md` | الفروع، الـ commits، الـ PRs، المراجعة، والدمج |
 | `docs/documentation.md` | متى وكيف نكتب الوثائق |
+| `docs/telegram-bot.md` | تشغيل بوت تلغرام، أزراره، نموذج بياناته، ونشره |
+| `docs/architecture/mini-app.md` | معمار تطبيق الويب المصغّر، الطبقات، والمسارات |
+| `docs/api/README.md` | عقد الـ API، المصادقة، والأخطاء |
 | `docs/adr/` | قرارات معمارية موثقة |
 | `docs/adr/0001-telegram-bot-stack.md` | قرار بنية بوت تلغرام (Python + PostgreSQL) |
-| `docs/telegram-bot.md` | تشغيل بوت تلغرام، أزراره، نموذج بياناته، ونشره |
+| `docs/adr/0003-mini-app-stack.md` | اعتماد React وFastify وPostgreSQL للواجهة |
+| `docs/adr/0004-app-database-isolation.md` | عزل قاعدة التطبيق عن قاعدة البوت |
 | `docs/product/` | الرؤية، النطاق، المستخدمون، والمتطلبات |
 | `docs/architecture/` | التصميم، نموذج البيانات، والحدود التقنية |
-| `docs/api/` | عقود واجهات البرمجة عند إضافتها |
-| `docs/operations/server.md` | عتاد السيرفر، swap وzram، وضبط PostgreSQL |
+| `docs/api/` | عقود واجهات البرمجة |
+| `docs/operations/server.md` | عتاد السيرفر، swap وzram، PostgreSQL، والخدمات |
+| `docs/operations/deployment.md` | النشر، النفق، Cloudflare Pages، والتراجع |
 | `docs/operations/` | التشغيل، النشر، والاستجابة للحوادث |
 
 ## قواعد سريعة

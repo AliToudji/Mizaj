@@ -1,7 +1,7 @@
 # السيرفر وقاعدة البيانات
 
-> **الحالة:** مُجهّز — PostgreSQL يعمل محليًا، وقاعدة البيانات فارغة.
-> **آخر تحديث:** 2026-12-07
+> **الحالة:** الإنتاج يعمل — PostgreSQL وقواعد البيانات والـ API منشورة.
+> **آخر تحديث:** 2026-12-08
 > **النطاق:** سيرفر Ali Mizaj على ArtificialLabs (بيئة التطوير/الاستضافة الحالية).
 
 ---
@@ -26,6 +26,8 @@
 | cloudflared | محلي `20242` | يعمل (نفق Cloudflare) |
 | asynctric-web | 80 | يعمل (صفحة مؤقتة) |
 | PostgreSQL 16 | `127.0.0.1:5432` | يعمل — محلي فقط |
+| mizaj-api | `127.0.0.1:8787` | يعمل — API التطبيق (systemd) |
+| mizaj-bot | — | يعمل — بوت تلغرام (وكيل مستقل) |
 | ailabs-agent | 3002 | خدمة المنصة |
 
 ---
@@ -144,29 +146,25 @@ log_min_duration_statement = 500ms
 
 ---
 
-## 4. قاعدة البيانات
+## 4. قواعد البيانات
 
-| البند | القيمة |
-| --- | --- |
-| اسم القاعدة | `mizaj` |
-| المالك | `mizaj` |
-| الدور | `mizaj` — `LOGIN` فقط، ليس superuser ولا createdb |
-| الترميز | `UTF8` |
-| Collation | `en_US.UTF-8` |
-| الجداول | **0** — فارغة حاليًا |
-| الحجم | ~7.5 MB (قاعدة جديدة) |
+| القاعدة | الاستخدام | المالك | الحالة |
+| --- | --- | --- | --- |
+| `mizaj` | بوت تلغرام — جداول `users`, `posts`, `ratings`, `works` | `mizaj` | يعمل — لا تعدّلها من تطبيق الويب |
+| `mizaj_app` | تطبيق الويب — المخطط الكامل في `migrations/001_init.sql` | `mizaj` | يعمل — 12 نشاطًا تجريبيًا |
+| `mizaj_test` | اختبارات التكامل | `mizaj` | مهيأة ومُرحّلة |
+
+> عزل قاعدة التطبيق عن قاعدة البوت قرار موثق في [ADR 0004](../adr/0004-app-database-isolation.md).
 
 ### بيانات الاعتماد
 
-محفوظة على السيرفر فقط:
-
-```text
-/root/.mizaj-db.env
-```
-
-بصلاحيات `600`، وتحتوي:
+| الملف | الاستخدام | الصلاحيات |
+| --- | --- | --- |
+| `/root/.mizaj-db.env` | اتصال البوت/الإدارة بقاعدة `mizaj` | `600` |
+| `/etc/mizaj/api.env` | متغيرات الـ API، ومنها `DATABASE_URL` لقاعدة `mizaj_app` | `600` |
 
 ```env
+# /root/.mizaj-db.env
 DB_HOST=127.0.0.1
 DB_PORT=5432
 DB_NAME=mizaj
@@ -180,12 +178,18 @@ DATABASE_URL=postgresql://mizaj:...@127.0.0.1:5432/mizaj
 ### اختبار سريع
 
 ```bash
+# قاعدة البوت
 set -a
 . /root/.mizaj-db.env
 set +a
-
 PGPASSWORD="$DB_PASSWORD" psql -h "$DB_HOST" -U "$DB_USER" -d "$DB_NAME" \
   -c "select current_database(), current_user;"
+
+# قاعدة التطبيق
+set -a
+. /etc/mizaj/api.env
+set +a
+psql "$DATABASE_URL" -c "select current_database(), count(*) from businesses;"
 ```
 
 ---
@@ -203,6 +207,11 @@ pg_lsclusters
 pg_isready -h 127.0.0.1 -p 5432
 systemctl status postgresql --no-pager
 ss -ltnp | grep 5432
+
+# API
+systemctl status mizaj-api --no-pager
+curl -fsS http://127.0.0.1:8787/health
+journalctl -u mizaj-api -n 20 --no-pager
 
 # مساحة القرص
 df -h /
@@ -229,6 +238,7 @@ Swap:       11Gi
 | swap file | `/etc/fstab` |
 | sysctl | `/etc/sysctl.d/99-mizaj.conf` |
 | PostgreSQL | `postgresql.service` مفعّلة + `conf.d/99-mizaj.conf` |
+| API | `mizaj-api.service` مفعّلة عند الإقلاع |
 
 ---
 
@@ -245,8 +255,8 @@ Swap:       11Gi
 
 ## 8. ما لم يُجهّز بعد
 
-- مخطط قاعدة البيانات والترحيلات (migrations).
 - نسخ احتياطي دوري (pg_dump / WAL archiving).
 - مراقبة وتنبيهات (pg_stat_statements موجود، لكن لا توجد لوحة بعد).
 - ضبط حدود الموارد عبر systemd أو cgroups عند الحاجة.
-- نشر التطبيق وربطه بالقاعدة.
+- CI/CD آلي لبناء واختبار ونشر التطبيق.
+- رفع الصور وتخزينها (الصور حاليًا روابط تلغرام فقط).

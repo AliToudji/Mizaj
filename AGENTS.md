@@ -2,7 +2,7 @@
 
 > **الجمهور:** الوكلاء الآليون، المطورون، والمراجعون.
 > **الحالة:** ملزم — اقرأه كاملًا قبل أي تغيير.
-> **آخر تحديث:** 2026-12-07
+> **آخر تحديث:** 2026-12-08
 > **المشروع:** Ali Mizaj — تطبيق تلغرام مصغر لاكتشاف الأعمال والخدمات وتقييمها.
 
 ---
@@ -451,13 +451,13 @@ refactor(business): extract contact validation
 
 ## 13. حالة المشروع الحالية
 
-- **المرحلة:** تأسيس (Pre-MVP).
-- **الكود:** بوت تلغرام Python في `bot/`، واختبارات في `tests/`، ونشر في `deploy/`.
-- **الوثائق:** PROJECT.md، AGENTS.md، CONTRIBUTING.md، سياسات Git والتوثيق، ودليل بوت تلغرام.
-- **البنية التقنية:** بوت تلغرام معتمد بـ Python 3.12 + PostgreSQL ([ADR-0001](docs/adr/0001-telegram-bot-stack.md))؛ واجهة Mini App لم تُعتمد بعد.
-- **البوت:** `@Mizaj_review_bot` يعمل على السيرفر عبر `mizaj-bot.service`.
+- **المرحلة:** MVP منشور — بوت تلغرام وواجهة Mini App.
+- **الكود:** بوت Python في `bot/`، واجهة React في `apps/web`، وAPI في `apps/api`، واختبارات في `tests/` و`apps/api/tests/`.
+- **الوثائق:** PROJECT.md، AGENTS.md، CONTRIBUTING.md، README.md، دليل بوت تلغرام، معمار التطبيق، عقد API، دليل النشر، وADR 0001/0003/0004.
+- **البنية التقنية:** بوت Python 3.12 + PostgreSQL ([ADR-0001](docs/adr/0001-telegram-bot-stack.md))، وMini App بـ React 19 + Vite 6 + Fastify 5 + PostgreSQL 16 ([ADR-0003](docs/adr/0003-mini-app-stack.md)).
+- **البوت:** `@Mizaj_review_bot` يعمل عبر `mizaj-bot.service`، والتطبيق متاح على `https://mizaj.asynctric.cc.cd`.
 - **الفرع الرئيسي:** `main` محمي، والدفع المباشر ممنوع.
-- **التالي:** اعتماد ADR للواجهة، ثم تدفق إنشاء العمل، ثم البحث والتقييمات ولوحة الإدارة.
+- **التالي:** مراجعة بشرية، تكامل البوت مع التطبيق، نسخ احتياطي دوري، CI، ومراقبة الخدمة.
 
 ---
 

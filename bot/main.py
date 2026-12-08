@@ -17,7 +17,7 @@ from telegram.ext import (
 
 from . import __version__, repository
 from .config import Settings, load_settings
-from .db import create_pool, migrate
+from .db import create_catalog_pool, create_pool, migrate
 from .handlers import on_callback, on_error, on_text, on_unknown_command, start
 from .security import redact
 
@@ -65,11 +65,15 @@ async def post_init(app: Application) -> None:
         pool = await create_pool(settings)
         applied = await migrate(pool)
         app.bot_data["pool"] = pool
+        catalog_pool = await create_catalog_pool(settings)
+        if catalog_pool is not None:
+            app.bot_data["catalog_pool"] = catalog_pool
         total_users = await repository.count_users(pool)
         logger.info(
-            "Database ready (migrations applied=%s, users=%s)",
+            "Database ready (migrations applied=%s, users=%s, catalog=%s)",
             applied,
             total_users,
+            "on" if catalog_pool is not None else "off",
         )
 
         if settings.webapp_enabled:
@@ -101,6 +105,9 @@ async def post_shutdown(app: Application) -> None:
     runner = app.bot_data.get("api_runner")
     if runner is not None:
         await runner.cleanup()
+    catalog_pool = app.bot_data.get("catalog_pool")
+    if catalog_pool is not None:
+        await catalog_pool.close()
     pool = app.bot_data.get("pool")
     if pool is not None:
         await pool.close()

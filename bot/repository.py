@@ -7,6 +7,7 @@ import json
 import asyncpg
 
 from .formatting import display_name
+from .geo import bounding_box, clamp_radius, valid_coordinates
 from .i18n import resolve_language
 from .models import (
     CatalogBusiness,
@@ -256,6 +257,8 @@ _CATALOG_COLUMNS = """
     b.description,
     b.contacts,
     b.opening_hours,
+    b.latitude,
+    b.longitude,
     b.source,
     b.source_url,
     b.attribution,
@@ -300,8 +303,17 @@ def _contacts(value: object) -> dict[str, str]:
 
 def _catalog_business(row: asyncpg.Record) -> CatalogBusiness:
     data = dict(row)
+    # ``count(*) OVER ()`` companions are not part of the dataclass.
+    data.pop("total_count", None)
     data["contacts"] = _contacts(data.get("contacts"))
     return CatalogBusiness(**data)
+
+
+def _row_total(row: asyncpg.Record) -> int:
+    try:
+        return int(row["total_count"] or 0)
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 0
 
 
 async def ensure_catalog_user(pool: asyncpg.Pool, payload: UserPayload) -> str:
@@ -435,6 +447,133 @@ async def list_catalog(
         offset,
     )
     return [_catalog_business(row) for row in rows], int(count or 0)
+
+
+# Great-circle distance in metres. PostGIS is not available in the catalog
+# database, so the haversine formula is written out in plain SQL.
+def _distance_sql(lat_param: str, lon_param: str) -> str:
+    """Haversine distance from ``businesses b`` to the given point params."""
+
+    return f"""
+    2 * 6371008.8 * asin(
+      least(
+        1.0::double precision,
+        sqrt(
+          power(sin(radians(b.latitude - {lat_param}::double precision) / 2), 2)
+          + cos(radians({lat_param}::double precision)) * cos(radians(b.latitude))
+            * power(sin(radians(b.longitude - {lon_param}::double precision) / 2), 2)
+        )
+      )
+    )
+"""
+
+
+async def list_catalog_nearby(
+    pool: asyncpg.Pool,
+    user_id: str | None,
+    latitude: float,
+    longitude: float,
+    *,
+    radius_m: int = 5000,
+    limit: int = 6,
+    offset: int = 0,
+    kind: str | None = None,
+    category: str | None = None,
+) -> tuple[list[CatalogBusiness], int]:
+    """Published businesses ordered by distance from a point.
+
+    A cheap latitude/longitude bounding box (index-friendly, see
+    ``businesses_geo_idx``) pre-filters the rows; the exact haversine distance
+    is then used for the radius filter and the ordering. ``distance_m`` is
+    returned on every row.
+    """
+
+    if not valid_coordinates(latitude, longitude):
+        raise ValueError("invalid coordinates")
+
+    radius = clamp_radius(radius_m)
+    safe_limit = max(1, min(50, int(limit)))
+    safe_offset = max(0, int(offset))
+    min_lat, max_lat, min_lon, max_lon = bounding_box(latitude, longitude, radius)
+
+    rows = await pool.fetch(
+        f"""
+        WITH nearby AS (
+          SELECT
+            {_CATALOG_COLUMNS},
+            {_distance_sql("$2", "$3")} AS distance_m
+          {_CATALOG_FROM}
+          WHERE b.status = 'published'
+            AND b.latitude IS NOT NULL
+            AND b.longitude IS NOT NULL
+            AND b.latitude BETWEEN $9::double precision AND $10::double precision
+            AND b.longitude BETWEEN $11::double precision AND $12::double precision
+            AND ($5::text IS NULL OR b.kind = $5)
+            AND ($6::text IS NULL OR b.category = $6)
+        )
+        SELECT nearby.*, count(*) OVER () AS total_count
+        FROM nearby
+        WHERE nearby.distance_m <= $4::double precision
+        ORDER BY nearby.distance_m ASC, nearby.name ASC
+        LIMIT $7 OFFSET $8
+        """,
+        user_id,
+        float(latitude),
+        float(longitude),
+        radius,
+        kind,
+        category,
+        safe_limit,
+        safe_offset,
+        min_lat,
+        max_lat,
+        min_lon,
+        max_lon,
+    )
+    if not rows:
+        return [], 0
+    return [_catalog_business(row) for row in rows], _row_total(rows[0])
+
+
+async def count_catalog_nearby(
+    pool: asyncpg.Pool,
+    latitude: float,
+    longitude: float,
+    *,
+    radius_m: int = 5000,
+    kind: str | None = None,
+    category: str | None = None,
+) -> int:
+    """How many published businesses fall inside the radius."""
+
+    if not valid_coordinates(latitude, longitude):
+        raise ValueError("invalid coordinates")
+    radius = clamp_radius(radius_m)
+    min_lat, max_lat, min_lon, max_lon = bounding_box(latitude, longitude, radius)
+    value = await pool.fetchval(
+        f"""
+        SELECT count(*)::int
+        FROM businesses b
+        WHERE b.status = 'published'
+          AND b.latitude IS NOT NULL
+          AND b.longitude IS NOT NULL
+          AND b.latitude BETWEEN $6::double precision AND $7::double precision
+          AND b.longitude BETWEEN $8::double precision AND $9::double precision
+          AND ($3::text IS NULL OR b.kind = $3)
+          AND ($4::text IS NULL OR b.category = $4)
+          AND {_distance_sql("$1", "$2")} <= $5::double precision
+        """,
+        float(latitude),
+        float(longitude),
+        kind,
+        category,
+        radius,
+        min_lat,
+        max_lat,
+        min_lon,
+        max_lon,
+    )
+    return int(value or 0)
 
 
 async def search_catalog(

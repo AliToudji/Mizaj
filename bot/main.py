@@ -18,7 +18,14 @@ from telegram.ext import (
 from . import __version__, repository
 from .config import Settings, load_settings
 from .db import create_catalog_pool, create_pool, migrate
-from .handlers import on_callback, on_error, on_text, on_unknown_command, start
+from .handlers import (
+    on_callback,
+    on_error,
+    on_location,
+    on_text,
+    on_unknown_command,
+    start,
+)
 from .security import redact
 
 logger = logging.getLogger(__name__)
@@ -126,6 +133,9 @@ def build_application(settings: Settings) -> Application:
 
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CallbackQueryHandler(on_callback))
+    # Shared locations (and venues, which carry a location too) power the
+    # nearby-places search; plain text keeps going to ``on_text``.
+    app.add_handler(MessageHandler(filters.LOCATION | filters.VENUE, on_location))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_handler(MessageHandler(filters.COMMAND, on_unknown_command))
     app.add_error_handler(on_error)

@@ -130,6 +130,10 @@ class CatalogBusiness:
     cover_image_url: str | None
     cover_image_attribution: str | None
     is_favorite: bool
+    # Geo fields are optional so existing constructions keep working.
+    latitude: float | None = None
+    longitude: float | None = None
+    distance_m: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

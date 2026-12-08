@@ -121,6 +121,21 @@ set -a && . /etc/mizaj/api.env && set +a
 node dist/scripts/migrate.js
 ```
 
+### كتالوج أدرار
+
+- `migrations/002_catalog.sql` يضيف حقول المصدر والإحداثيات والترخيص وجدول `business_images`.
+- `migrations/003_users_updated_at.sql` يصلح عمود `users.updated_at` المفقود؛ بدونه يفشل كل تسجيل دخول من تلغرام بـ500.
+- المستورد idempotent ويعتمد `(source, source_id)`، ويمكن تشغيله أكثر من مرة بأمان:
+
+```bash
+cd /opt/mizaj/api
+node dist/scripts/import-catalog.js --dry-run
+node dist/scripts/import-catalog.js
+```
+
+- بيانات OSM بترخيص ODbL 1.0، وصور المعالم من Wikimedia Commons مع حفظ الترخيص والإسناد في `business_images`.
+- البوت يقرأ الكتالوج من `mizaj_app` عبر `CATALOG_DATABASE_URL`، ولا يكتب في قاعدة المجتمع `mizaj`.
+
 ### التحقق
 
 ```bash

@@ -1,7 +1,13 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api } from './api';
-import type { BusinessInput, BusinessQuery } from '../types';
+import type {
+  BusinessInput,
+  BusinessQuery,
+  GeoClustersQuery,
+  GeoPointsQuery,
+  NearbyQuery,
+} from '../types';
 
 export function useHome() {
   return useQuery({ queryKey: ['home'], queryFn: api.getHome });
@@ -50,6 +56,37 @@ export function useSearch(q: string) {
 
 export function useMeta() {
   return useQuery({ queryKey: ['meta'], queryFn: api.getMeta, staleTime: 5 * 60_000 });
+}
+
+/** Individual businesses for a viewport (used at `zoom >= 14`). */
+export function useGeoPoints(params: GeoPointsQuery, enabled = true) {
+  return useQuery({
+    queryKey: ['geo-points', params],
+    queryFn: () => api.geoPoints(params),
+    enabled: enabled && Boolean(params.bbox),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** Server-side grid clusters for a viewport (used at `zoom < 14`). */
+export function useGeoClusters(params: GeoClustersQuery, enabled = true) {
+  return useQuery({
+    queryKey: ['geo-clusters', params],
+    queryFn: () => api.geoClusters(params),
+    enabled: enabled && Boolean(params.bbox),
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useNearby(params: NearbyQuery | null) {
+  return useQuery({
+    queryKey: ['nearby', params],
+    queryFn: () => api.nearby(params!),
+    enabled: Boolean(params),
+    staleTime: 30_000,
+  });
 }
 
 export function useFavorites(enabled: boolean) {

@@ -1,11 +1,11 @@
-import { Home, MapPin, Plus, Store, Users } from 'lucide-react';
+import { Home, Map, MapPin, Plus, Store } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 
 const items = [
   { to: '/places', label: 'الأماكن', icon: MapPin },
   { to: '/stores', label: 'المتاجر', icon: Store },
   { to: '/', label: 'الرئيسية', icon: Home, end: true, home: true },
-  { to: '/people', label: 'الأشخاص', icon: Users },
+  { to: '/map', label: 'الخريطة', icon: Map },
   { to: '/add', label: 'إضافة', icon: Plus, add: true },
 ];
 

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getHome, searchAll } from '../services/businesses.js';
+import { getHome, searchAll, searchSuggestions } from '../services/businesses.js';
 
 const searchQuery = z.object({
   q: z.string().max(100).optional().default(''),
@@ -15,6 +15,12 @@ export async function homeRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/search', { preHandler: app.optionalAuth }, async (request, reply) => {
     const query = searchQuery.parse(request.query);
     const data = await searchAll(app.db, query.q, request.auth?.userId ?? null);
+    return reply.send({ ok: true, data });
+  });
+
+  app.get('/api/suggest', async (request, reply) => {
+    const query = searchQuery.parse(request.query);
+    const data = await searchSuggestions(app.db, query.q);
     return reply.send({ ok: true, data });
   });
 

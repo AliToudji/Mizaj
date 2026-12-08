@@ -127,3 +127,8 @@ export async function getPerson(db: Database, userId: string) {
     })),
   };
 }
+
+export async function getUserRole(db: Database, userId: string) {
+  const result = await db.query(`select role from users where id = $1`, [userId]);
+  return result.rows[0]?.role ?? null;
+}

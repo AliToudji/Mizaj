@@ -1,6 +1,8 @@
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { ApiError } from '../errors.js';
 import {
+  approveBusiness,
   createBusiness,
   getBusiness,
   getFavorites,
@@ -8,10 +10,13 @@ import {
   hideBusiness,
   hideReview,
   listBusinesses,
+  listPendingBusinesses,
+  rejectBusiness,
   toggleFavorite,
   updateBusiness,
   upsertReview,
 } from '../services/businesses.js';
+import { getUserRole } from '../services/users.js';
 
 const kindSchema = z.enum(['store', 'place', 'service']);
 
@@ -65,6 +70,13 @@ const uuidParams = z.object({
   id: z.string().uuid(),
 });
 
+async function requireAdmin(app: FastifyInstance, request: FastifyRequest) {
+  const role = await getUserRole(app.db, request.auth!.userId);
+  if (role !== 'admin') {
+    throw new ApiError(403, 'forbidden', 'هذه العملية للمشرفين فقط.');
+  }
+}
+
 export async function businessRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/businesses', { preHandler: app.optionalAuth }, async (request, reply) => {
     const query = listQuery.parse(request.query);
@@ -115,6 +127,12 @@ export async function businessRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(201).send({ ok: true, data: { business } });
   });
 
+  app.post('/api/businesses/suggestions', { preHandler: app.authenticate }, async (request, reply) => {
+    const body = businessBody.parse(request.body);
+    const business = await createBusiness(app.db, request.auth!.userId, body, 'pending');
+    return reply.code(201).send({ ok: true, data: { business } });
+  });
+
   app.patch('/api/businesses/:id', { preHandler: app.authenticate }, async (request, reply) => {
     const params = uuidParams.parse(request.params);
     const body = businessPatch.parse(request.body);
@@ -150,6 +168,26 @@ export async function businessRoutes(app: FastifyInstance): Promise<void> {
   app.delete('/api/reviews/:id', { preHandler: app.authenticate }, async (request, reply) => {
     const params = uuidParams.parse(request.params);
     const result = await hideReview(app.db, request.auth!.userId, params.id);
+    return reply.send({ ok: true, data: result });
+  });
+
+  app.get('/api/admin/businesses/pending', { preHandler: app.authenticate }, async (request, reply) => {
+    await requireAdmin(app, request);
+    const items = await listPendingBusinesses(app.db);
+    return reply.send({ ok: true, data: { items } });
+  });
+
+  app.post('/api/admin/businesses/:id/approve', { preHandler: app.authenticate }, async (request, reply) => {
+    await requireAdmin(app, request);
+    const params = uuidParams.parse(request.params);
+    const business = await approveBusiness(app.db, params.id, request.auth!.userId);
+    return reply.send({ ok: true, data: { business } });
+  });
+
+  app.post('/api/admin/businesses/:id/reject', { preHandler: app.authenticate }, async (request, reply) => {
+    await requireAdmin(app, request);
+    const params = uuidParams.parse(request.params);
+    const result = await rejectBusiness(app.db, params.id, request.auth!.userId);
     return reply.send({ ok: true, data: result });
   });
 }

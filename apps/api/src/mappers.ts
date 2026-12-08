@@ -9,6 +9,7 @@ export function mapPublicUser(row: Row) {
     photoUrl: row.photo_url ?? null,
     isPremium: Boolean(row.is_premium),
     role: row.role ?? 'user',
+    preferredLanguage: row.preferred_language ?? 'ar',
     createdAt: row.created_at,
     reviewsCount: row.reviews_count !== undefined ? Number(row.reviews_count) : undefined,
   };
@@ -48,13 +49,35 @@ export function mapBusiness(row: Row) {
     address: row.address ?? null,
     contacts: row.contacts ?? {},
     openingHours: row.opening_hours ?? null,
+    status: row.status ?? 'published',
     verified: Boolean(row.verified_at),
     viewsCount: Number(row.views_count ?? 0),
     rating: Number(row.rating ?? 0),
     reviewCount: Number(row.review_count ?? 0),
     isFavorite: Boolean(row.is_favorite),
+    latitude: row.latitude !== null && row.latitude !== undefined ? Number(row.latitude) : null,
+    longitude: row.longitude !== null && row.longitude !== undefined ? Number(row.longitude) : null,
+    source: row.source ?? 'user',
+    sourceUrl: row.source_url ?? null,
+    attribution: row.attribution ?? null,
+    coverImageUrl: row.cover_image_url ?? null,
+    coverImageCaption: row.cover_image_caption ?? null,
+    coverImageAttribution: row.cover_image_attribution ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+export function mapImage(row: Row) {
+  return {
+    id: row.id,
+    url: row.url,
+    source: row.source ?? 'wikimedia',
+    license: row.license ?? null,
+    attribution: row.attribution ?? null,
+    caption: row.caption ?? null,
+    isCover: Boolean(row.is_cover),
+    sortOrder: Number(row.sort_order ?? 0),
   };
 }
 

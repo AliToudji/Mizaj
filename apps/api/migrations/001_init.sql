@@ -16,6 +16,7 @@ create table if not exists users (
   role text not null default 'user' check (role in ('user', 'owner', 'admin')),
   status text not null default 'active' check (status in ('active', 'suspended', 'deleted')),
   created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
   last_seen_at timestamptz not null default now()
 );
 

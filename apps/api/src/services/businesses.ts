@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Database } from '../db.js';
 import { withTransaction } from '../db.js';
 import { ApiError } from '../errors.js';
-import { mapBusiness, mapPublicUser, mapReview } from '../mappers.js';
+import { mapBusiness, mapImage, mapPublicUser, mapReview } from '../mappers.js';
 
 export type BusinessKind = 'store' | 'place' | 'service';
 export type BusinessSort = 'newest' | 'rating' | 'reviews' | 'name';
@@ -31,15 +31,26 @@ export interface BusinessInput {
 const BUSINESS_SELECT = `
   select b.id, b.owner_id, b.kind, b.name, b.slug, b.category, b.description,
          b.city, b.address, b.contacts, b.opening_hours, b.verified_at,
-         b.views_count, b.created_at, b.updated_at,
+         b.views_count, b.created_at, b.updated_at, b.status,
+         b.source, b.source_id, b.source_url, b.latitude, b.longitude, b.attribution,
          coalesce(s.rating, 0)::float8 as rating,
          coalesce(s.review_count, 0)::int as review_count,
          (f.user_id is not null) as is_favorite,
+         ci.url as cover_image_url,
+         ci.caption as cover_image_caption,
+         ci.attribution as cover_image_attribution,
          ou.first_name as owner_first_name, ou.last_name as owner_last_name,
          ou.username as owner_username, ou.photo_url as owner_photo_url
   from businesses b
   left join business_stats s on s.id = b.id
   left join favorites f on f.business_id = b.id and f.user_id = $1::uuid
+  left join lateral (
+    select bi.url, bi.caption, bi.attribution
+    from business_images bi
+    where bi.business_id = b.id and bi.is_cover = true
+    order by bi.sort_order asc, bi.created_at asc
+    limit 1
+  ) ci on true
   left join users ou on ou.id = b.owner_id
 `;
 
@@ -110,12 +121,18 @@ export async function listBusinesses(
   };
 }
 
-async function getBusinessRow(db: Database, idOrSlug: string, userId?: string | null) {
+async function getBusinessRow(
+  db: Database,
+  idOrSlug: string,
+  userId?: string | null,
+  includeUnpublished = false,
+) {
   const result = await db.query(
     `${BUSINESS_SELECT}
-     where (b.id::text = $2 or b.slug = $2) and b.status = 'published'
+     where (b.id::text = $2 or b.slug = $2)
+       and ($3::boolean or b.status = 'published')
      limit 1`,
-    [userId ?? null, idOrSlug],
+    [userId ?? null, idOrSlug, includeUnpublished],
   );
   return result.rows[0] ?? null;
 }
@@ -148,6 +165,14 @@ export async function getBusiness(db: Database, idOrSlug: string, userId?: strin
     [row.id],
   );
 
+  const imagesResult = await db.query(
+    `select id, url, source, license, attribution, caption, is_cover, sort_order
+     from business_images
+     where business_id = $1
+     order by is_cover desc, sort_order asc, created_at asc`,
+    [row.id],
+  );
+
   let myReview = null;
   if (userId) {
     const myReviewResult = await db.query(
@@ -169,6 +194,7 @@ export async function getBusiness(db: Database, idOrSlug: string, userId?: strin
       rating: Number(item.rating),
       count: Number(item.count),
     })),
+    images: imagesResult.rows.map(mapImage),
     myReview,
   };
 }
@@ -251,6 +277,70 @@ export async function searchAll(db: Database, q: string, userId?: string | null)
   };
 }
 
+export async function searchSuggestions(db: Database, q: string) {
+  const term = q.trim();
+  if (term.length < 2) {
+    return { businesses: [], categories: [], cities: [] };
+  }
+
+  const [businesses, categories, cities] = await Promise.all([
+    db.query(
+      `select b.id, b.name, b.slug, b.city, b.category, b.kind,
+              coalesce(s.rating, 0)::float8 as rating,
+              coalesce(s.review_count, 0)::int as review_count
+       from businesses b
+       left join business_stats s on s.id = b.id
+       where b.status = 'published' and (
+         b.name ilike '%' || $1 || '%' or
+         b.category ilike '%' || $1 || '%' or
+         coalesce(b.city, '') ilike '%' || $1 || '%'
+       )
+       order by coalesce(s.rating, 0) desc, coalesce(s.review_count, 0) desc, b.name asc
+       limit 6`,
+      [term],
+    ),
+    db.query(
+      `select category as value, count(*)::int as count
+       from businesses
+       where status = 'published' and category ilike '%' || $1 || '%'
+       group by category
+       order by count desc, category asc
+       limit 5`,
+      [term],
+    ),
+    db.query(
+      `select city as value, count(*)::int as count
+       from businesses
+       where status = 'published' and city is not null and city ilike '%' || $1 || '%'
+       group by city
+       order by count desc, city asc
+       limit 5`,
+      [term],
+    ),
+  ]);
+
+  return {
+    businesses: businesses.rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      slug: row.slug,
+      city: row.city ?? null,
+      category: row.category,
+      kind: row.kind,
+      rating: Number(row.rating ?? 0),
+      reviewCount: Number(row.review_count ?? 0),
+    })),
+    categories: categories.rows.map((row) => ({
+      value: row.value,
+      count: Number(row.count),
+    })),
+    cities: cities.rows.map((row) => ({
+      value: row.value,
+      count: Number(row.count),
+    })),
+  };
+}
+
 export async function getFavorites(db: Database, userId: string) {
   const result = await db.query(
     `${BUSINESS_SELECT}
@@ -282,11 +372,16 @@ function slugify(name: string): string {
   return `${base || 'business'}-${randomBytes(3).toString('hex')}`;
 }
 
-export async function createBusiness(db: Database, userId: string, input: BusinessInput) {
+export async function createBusiness(
+  db: Database,
+  userId: string,
+  input: BusinessInput,
+  status: 'published' | 'pending' = 'published',
+) {
   const result = await db.query(
     `insert into businesses (
-       owner_id, kind, name, slug, category, description, city, address, contacts, opening_hours
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10)
+       owner_id, kind, name, slug, category, description, city, address, contacts, opening_hours, status
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
      returning id`,
     [
       userId,
@@ -299,10 +394,11 @@ export async function createBusiness(db: Database, userId: string, input: Busine
       input.address ?? null,
       JSON.stringify(input.contacts ?? {}),
       input.openingHours ?? null,
+      status,
     ],
   );
 
-  const row = await getBusinessRow(db, result.rows[0].id, userId);
+  const row = await getBusinessRow(db, result.rows[0].id, userId, true);
   if (!row) {
     throw new ApiError(500, 'business_create_failed', 'تعذّر إنشاء النشاط.');
   }
@@ -344,6 +440,7 @@ export async function updateBusiness(
     `update businesses
      set ${fields.join(', ')}, updated_at = now()
      where id = $${idIndex} and owner_id = $${ownerIndex}
+       and status = 'published'
      returning id`,
     values,
   );
@@ -455,4 +552,47 @@ export async function toggleFavorite(db: Database, userId: string, businessId: s
     ]);
     return { favorite: true };
   });
+}
+
+export async function listPendingBusinesses(db: Database, limit = 50) {
+  const result = await db.query(
+    `${BUSINESS_SELECT}
+     where b.status = 'pending'
+     order by b.created_at asc
+     limit $2`,
+    [null, limit],
+  );
+  return result.rows.map(mapBusiness);
+}
+
+export async function approveBusiness(db: Database, id: string, adminId: string) {
+  const result = await db.query(
+    `update businesses
+     set status = 'published', verified_at = now(), updated_at = now()
+     where id = $1 and status = 'pending'
+     returning id`,
+    [id],
+  );
+  if (!result.rows[0]) {
+    throw new ApiError(404, 'business_not_found', 'الاقتراح غير موجود أو تمت معالجته.');
+  }
+  const row = await getBusinessRow(db, id, adminId);
+  if (!row) {
+    throw new ApiError(500, 'business_approve_failed', 'تعذّر نشر النشاط.');
+  }
+  return mapBusiness(row);
+}
+
+export async function rejectBusiness(db: Database, id: string, _adminId: string) {
+  const result = await db.query(
+    `update businesses
+     set status = 'hidden', updated_at = now()
+     where id = $1 and status = 'pending'
+     returning id`,
+    [id],
+  );
+  if (!result.rows[0]) {
+    throw new ApiError(404, 'business_not_found', 'الاقتراح غير موجود أو تمت معالجته.');
+  }
+  return { hidden: true };
 }

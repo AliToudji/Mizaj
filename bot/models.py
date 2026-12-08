@@ -108,3 +108,49 @@ class RatingRecord:
     created_at: datetime
     name: str
     username: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogBusiness:
+    id: str
+    name: str
+    slug: str
+    kind: str
+    category: str
+    city: str | None
+    address: str | None
+    description: str | None
+    contacts: dict[str, str]
+    opening_hours: str | None
+    rating: float
+    review_count: int
+    source: str
+    source_url: str | None
+    attribution: str | None
+    cover_image_url: str | None
+    cover_image_attribution: str | None
+    is_favorite: bool
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogReview:
+    score: int
+    body: str | None
+    created_at: datetime
+    name: str
+    username: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogImage:
+    url: str
+    caption: str | None
+    attribution: str | None
+    license: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogStats:
+    businesses: int
+    reviews: int
+    people: int

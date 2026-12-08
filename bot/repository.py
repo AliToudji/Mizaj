@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
+
 import asyncpg
 
 from .formatting import display_name
 from .i18n import resolve_language
 from .models import (
+    CatalogBusiness,
+    CatalogImage,
+    CatalogReview,
+    CatalogStats,
     PostRecord,
     RatingRecord,
     UserPayload,
@@ -233,3 +239,378 @@ async def list_given_ratings(
         limit,
     )
     return [_rating_from_row(row) for row in rows]
+
+
+# ---------------------------------------------------------------------------
+# Catalog (mizaj_app): businesses, images, reviews, and favorites.
+# ---------------------------------------------------------------------------
+
+_CATALOG_COLUMNS = """
+    b.id::text AS id,
+    b.name,
+    b.slug,
+    b.kind,
+    b.category,
+    b.city,
+    b.address,
+    b.description,
+    b.contacts,
+    b.opening_hours,
+    b.source,
+    b.source_url,
+    b.attribution,
+    coalesce(s.rating, 0)::float AS rating,
+    coalesce(s.review_count, 0)::int AS review_count,
+    ci.url AS cover_image_url,
+    ci.attribution AS cover_image_attribution,
+    CASE
+      WHEN $1::uuid IS NULL THEN false
+      ELSE EXISTS (
+        SELECT 1 FROM favorites f
+        WHERE f.business_id = b.id AND f.user_id = $1::uuid
+      )
+    END AS is_favorite
+"""
+
+_CATALOG_FROM = """
+    FROM businesses b
+    LEFT JOIN business_stats s ON s.id = b.id
+    LEFT JOIN LATERAL (
+      SELECT bi.url, bi.attribution
+      FROM business_images bi
+      WHERE bi.business_id = b.id AND bi.is_cover = true
+      ORDER BY bi.sort_order ASC, bi.created_at ASC
+      LIMIT 1
+    ) ci ON true
+"""
+
+
+def _contacts(value: object) -> dict[str, str]:
+    if isinstance(value, dict):
+        return {str(key): str(item) for key, item in value.items()}
+    if isinstance(value, str) and value:
+        try:
+            parsed = json.loads(value)
+        except ValueError:
+            return {}
+        if isinstance(parsed, dict):
+            return {str(key): str(item) for key, item in parsed.items()}
+    return {}
+
+
+def _catalog_business(row: asyncpg.Record) -> CatalogBusiness:
+    data = dict(row)
+    data["contacts"] = _contacts(data.get("contacts"))
+    return CatalogBusiness(**data)
+
+
+async def ensure_catalog_user(pool: asyncpg.Pool, payload: UserPayload) -> str:
+    """Create the matching mizaj_app user and return its UUID."""
+
+    row = await pool.fetchrow(
+        """
+        INSERT INTO users (
+          telegram_id, first_name, last_name, username, language_code,
+          photo_url, is_premium
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (telegram_id) DO UPDATE SET
+          first_name = excluded.first_name,
+          last_name = excluded.last_name,
+          username = excluded.username,
+          language_code = coalesce(excluded.language_code, users.language_code),
+          photo_url = coalesce(excluded.photo_url, users.photo_url),
+          is_premium = excluded.is_premium,
+          last_seen_at = now()
+        RETURNING id::text AS id
+        """,
+        payload.telegram_id,
+        payload.first_name,
+        payload.last_name,
+        payload.username,
+        payload.language_code,
+        payload.photo_url,
+        payload.is_premium,
+    )
+    if row is None:
+        raise RuntimeError("failed to upsert catalog user")
+    return str(row["id"])
+
+
+async def get_catalog_stats(pool: asyncpg.Pool) -> CatalogStats:
+    row = await pool.fetchrow(
+        """
+        SELECT
+          (SELECT count(*)::int FROM businesses WHERE status = 'published') AS businesses,
+          (SELECT count(*)::int FROM reviews WHERE status = 'published') AS reviews,
+          (SELECT count(*)::int FROM users) AS people
+        """
+    )
+    if row is None:
+        return CatalogStats(businesses=0, reviews=0, people=0)
+    return CatalogStats(**dict(row))
+
+
+async def list_catalog_categories(
+    pool: asyncpg.Pool,
+    limit: int = 12,
+) -> list[tuple[str, int]]:
+    rows = await pool.fetch(
+        """
+        SELECT category, count(*)::int AS count
+        FROM businesses
+        WHERE status = 'published'
+        GROUP BY category
+        ORDER BY count DESC, category ASC
+        LIMIT $1
+        """,
+        limit,
+    )
+    return [(str(row["category"]), int(row["count"])) for row in rows]
+
+
+async def list_catalog_cities(
+    pool: asyncpg.Pool,
+    limit: int = 12,
+) -> list[tuple[str, int]]:
+    rows = await pool.fetch(
+        """
+        SELECT city, count(*)::int AS count
+        FROM businesses
+        WHERE status = 'published' AND city IS NOT NULL AND city <> ''
+        GROUP BY city
+        ORDER BY count DESC, city ASC
+        LIMIT $1
+        """,
+        limit,
+    )
+    return [(str(row["city"]), int(row["count"])) for row in rows]
+
+
+async def list_catalog(
+    pool: asyncpg.Pool,
+    user_id: str | None,
+    *,
+    category: str | None = None,
+    city: str | None = None,
+    kind: str | None = None,
+    sort: str = "rating",
+    favorites_only: bool = False,
+    limit: int = 6,
+    offset: int = 0,
+) -> tuple[list[CatalogBusiness], int]:
+    order_by = {
+        "rating": "coalesce(s.rating, 0) DESC, coalesce(s.review_count, 0) DESC, b.name ASC",
+        "reviews": "coalesce(s.review_count, 0) DESC, coalesce(s.rating, 0) DESC, b.name ASC",
+        "newest": "b.created_at DESC",
+        "name": "b.name ASC",
+    }.get(sort, "coalesce(s.rating, 0) DESC, coalesce(s.review_count, 0) DESC, b.name ASC")
+
+    filters = """
+        b.status = 'published'
+        AND ($2::text IS NULL OR b.category = $2)
+        AND ($3::text IS NULL OR b.city = $3)
+        AND ($4::text IS NULL OR b.kind = $4)
+        AND (
+          $5::boolean = false OR EXISTS (
+            SELECT 1 FROM favorites f
+            WHERE f.business_id = b.id AND f.user_id = $1::uuid
+          )
+        )
+    """
+    params = [user_id, category, city, kind, favorites_only]
+    count = await pool.fetchval(
+        f"SELECT count(*)::int FROM businesses b WHERE {filters}",
+        *params,
+    )
+    rows = await pool.fetch(
+        f"""
+        SELECT {_CATALOG_COLUMNS}
+        {_CATALOG_FROM}
+        WHERE {filters}
+        ORDER BY {order_by}
+        LIMIT $6 OFFSET $7
+        """,
+        *params,
+        limit,
+        offset,
+    )
+    return [_catalog_business(row) for row in rows], int(count or 0)
+
+
+async def search_catalog(
+    pool: asyncpg.Pool,
+    user_id: str | None,
+    term: str,
+    limit: int = 6,
+    offset: int = 0,
+) -> tuple[list[CatalogBusiness], int]:
+    query = term.strip()
+    if not query:
+        return [], 0
+    count = await pool.fetchval(
+        """
+        SELECT count(*)::int
+        FROM businesses b
+        WHERE b.status = 'published'
+          AND (
+            b.name ILIKE '%' || $1 || '%' OR
+            b.category ILIKE '%' || $1 || '%' OR
+            coalesce(b.city, '') ILIKE '%' || $1 || '%' OR
+            coalesce(b.description, '') ILIKE '%' || $1 || '%'
+          )
+        """,
+        query,
+    )
+    rows = await pool.fetch(
+        f"""
+        SELECT {_CATALOG_COLUMNS}
+        {_CATALOG_FROM}
+        WHERE b.status = 'published'
+          AND (
+            b.name ILIKE '%' || $2 || '%' OR
+            b.category ILIKE '%' || $2 || '%' OR
+            coalesce(b.city, '') ILIKE '%' || $2 || '%' OR
+            coalesce(b.description, '') ILIKE '%' || $2 || '%'
+          )
+        ORDER BY coalesce(s.rating, 0) DESC, coalesce(s.review_count, 0) DESC, b.name ASC
+        LIMIT $3 OFFSET $4
+        """,
+        user_id,
+        query,
+        limit,
+        offset,
+    )
+    return [_catalog_business(row) for row in rows], int(count or 0)
+
+
+async def get_catalog_business(
+    pool: asyncpg.Pool,
+    user_id: str | None,
+    id_or_slug: str,
+) -> CatalogBusiness | None:
+    row = await pool.fetchrow(
+        f"""
+        SELECT {_CATALOG_COLUMNS}
+        {_CATALOG_FROM}
+        WHERE b.status = 'published'
+          AND (b.id::text = $2 OR b.slug = $2)
+        LIMIT 1
+        """,
+        user_id,
+        id_or_slug,
+    )
+    return _catalog_business(row) if row is not None else None
+
+
+async def list_catalog_images(
+    pool: asyncpg.Pool,
+    business_id: str,
+    limit: int = 3,
+) -> list[CatalogImage]:
+    rows = await pool.fetch(
+        """
+        SELECT url, caption, attribution, license
+        FROM business_images
+        WHERE business_id = $1::uuid
+        ORDER BY is_cover DESC, sort_order ASC, created_at ASC
+        LIMIT $2
+        """,
+        business_id,
+        limit,
+    )
+    return [CatalogImage(**dict(row)) for row in rows]
+
+
+async def list_catalog_reviews(
+    pool: asyncpg.Pool,
+    business_id: str,
+    limit: int = 3,
+) -> list[CatalogReview]:
+    rows = await pool.fetch(
+        """
+        SELECT r.rating AS score, r.body, r.created_at,
+               u.first_name, u.last_name, u.username
+        FROM reviews r
+        JOIN users u ON u.id = r.user_id
+        WHERE r.business_id = $1::uuid AND r.status = 'published'
+        ORDER BY r.created_at DESC
+        LIMIT $2
+        """,
+        business_id,
+        limit,
+    )
+    return [
+        CatalogReview(
+            score=int(row["score"]),
+            body=row["body"],
+            created_at=row["created_at"],
+            name=display_name(row["first_name"], row["last_name"]),
+            username=row["username"],
+        )
+        for row in rows
+    ]
+
+
+async def toggle_catalog_favorite(
+    pool: asyncpg.Pool,
+    user_id: str,
+    business_id: str,
+) -> bool:
+    async with pool.acquire() as connection:
+        async with connection.transaction():
+            exists = await connection.fetchval(
+                """
+                SELECT 1 FROM favorites
+                WHERE user_id = $1::uuid AND business_id = $2::uuid
+                """,
+                user_id,
+                business_id,
+            )
+            if exists:
+                await connection.execute(
+                    """
+                    DELETE FROM favorites
+                    WHERE user_id = $1::uuid AND business_id = $2::uuid
+                    """,
+                    user_id,
+                    business_id,
+                )
+                return False
+            await connection.execute(
+                """
+                INSERT INTO favorites (user_id, business_id)
+                VALUES ($1::uuid, $2::uuid)
+                ON CONFLICT DO NOTHING
+                """,
+                user_id,
+                business_id,
+            )
+            return True
+
+
+async def upsert_catalog_review(
+    pool: asyncpg.Pool,
+    user_id: str,
+    business_id: str,
+    score: int,
+    body: str | None = None,
+) -> str | None:
+    if score < 1 or score > 5:
+        raise ValueError("score must be between 1 and 5")
+    row = await pool.fetchrow(
+        """
+        INSERT INTO reviews (business_id, user_id, rating, body, status)
+        VALUES ($1::uuid, $2::uuid, $3, $4, 'published')
+        ON CONFLICT (business_id, user_id) DO UPDATE SET
+          rating = excluded.rating,
+          body = excluded.body,
+          status = 'published',
+          updated_at = now()
+        RETURNING id::text AS id
+        """,
+        business_id,
+        user_id,
+        score,
+        body,
+    )
+    return str(row["id"]) if row is not None else None

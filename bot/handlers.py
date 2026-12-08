@@ -26,6 +26,14 @@ from .i18n import t
 from .keyboards import (
     ACTIVE_ONLY_CALLBACKS,
     CALLBACK_ABOUT,
+    CALLBACK_CATALOG,
+    CALLBACK_CATALOG_BACK,
+    CALLBACK_CATALOG_CATS,
+    CALLBACK_CATALOG_CITIES,
+    CALLBACK_CATALOG_FAVS,
+    CALLBACK_CATALOG_NEW,
+    CALLBACK_CATALOG_SEARCH,
+    CALLBACK_CATALOG_TOP,
     CALLBACK_LANG_AR,
     CALLBACK_LANG_EN,
     CALLBACK_MAIN,
@@ -34,8 +42,16 @@ from .keyboards import (
     CALLBACK_RATINGS,
     CALLBACK_STATS,
     CALLBACK_WORKS,
+    CATALOG_PREFIX,
     VALID_CALLBACKS,
     back_menu,
+    catalog_business,
+    catalog_categories,
+    catalog_cities,
+    catalog_list,
+    catalog_menu,
+    catalog_nav_back,
+    catalog_reviews,
     main_menu,
     stats_menu,
 )
@@ -55,6 +71,33 @@ NO_PREVIEW = LinkPreviewOptions(is_disabled=True)
 
 def _pool(context: ContextTypes.DEFAULT_TYPE) -> Any:
     return context.application.bot_data["pool"]
+
+
+def _catalog_pool(context: ContextTypes.DEFAULT_TYPE) -> Any:
+    return context.application.bot_data.get("catalog_pool")
+
+
+def _catalog_enabled(context: ContextTypes.DEFAULT_TYPE) -> bool:
+    return _catalog_pool(context) is not None
+
+
+def _menu(
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    status: str,
+) -> Any:
+    return main_menu(
+        lang,
+        status,
+        catalog_enabled=_catalog_enabled(context),
+    )
+
+
+def _webapp_url(context: ContextTypes.DEFAULT_TYPE) -> str | None:
+    settings = context.application.bot_data.get("settings")
+    if isinstance(settings, Settings):
+        return settings.webapp_origin
+    return None
 
 
 def _is_private(update: Update) -> bool:
@@ -283,6 +326,575 @@ async def _safe_edit(
             raise
 
 
+CATALOG_PAGE_SIZE = 6
+
+
+async def _catalog_user_id(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+) -> str | None:
+    pool = _catalog_pool(context)
+    if pool is None:
+        return None
+    cached = context.user_data.get("catalog_user_id")
+    if isinstance(cached, str) and cached:
+        return cached
+    user = update.effective_user
+    if user is None:
+        return None
+    user_id = await repository.ensure_catalog_user(
+        pool,
+        UserPayload.from_telegram_user(user),
+    )
+    context.user_data["catalog_user_id"] = user_id
+    return user_id
+
+
+def _catalog_home_text(stats: Any, lang: str) -> str:
+    return "\n".join(
+        [
+            t(lang, "catalog_title"),
+            escape(t(lang, "catalog_subtitle")),
+            "",
+            t(
+                lang,
+                "catalog_stats",
+                businesses=f"{stats.businesses:,}",
+                reviews=f"{stats.reviews:,}",
+                people=f"{stats.people:,}",
+            ),
+        ]
+    )
+
+
+def _catalog_business_text(business: Any, lang: str) -> str:
+    city = business.city or "—"
+    lines = [
+        t(lang, "catalog_business_title", name=escape(business.name)),
+        t(
+            lang,
+            "catalog_business_meta",
+            category=escape(business.category),
+            city=escape(city),
+        ),
+        "",
+    ]
+    if business.rating:
+        lines.append(
+            t(
+                lang,
+                "catalog_business_rating",
+                rating=f"{business.rating:.2f}",
+                count=business.review_count,
+            )
+        )
+    else:
+        lines.append(
+            t(
+                lang,
+                "catalog_business_rating",
+                rating="—",
+                count=business.review_count,
+            )
+        )
+    if business.address:
+        lines.append(
+            t(lang, "catalog_business_address", address=escape(business.address))
+        )
+    phone = business.contacts.get("phone")
+    if phone:
+        lines.append(t(lang, "catalog_business_phone", phone=escape(phone)))
+    if business.opening_hours:
+        lines.append(
+            t(
+                lang,
+                "catalog_business_hours",
+                hours=escape(truncate(business.opening_hours, 80)),
+            )
+        )
+    description = truncate(business.description, 260)
+    if description:
+        lines.extend(["", escape(description)])
+
+    source = {
+        "osm": "OpenStreetMap (ODbL 1.0)",
+        "wikimedia": "Wikimedia Commons",
+    }.get(business.source, business.source)
+    lines.extend(["", t(lang, "catalog_business_source", source=escape(source))])
+    if business.attribution:
+        lines.append(
+            t(
+                lang,
+                "catalog_business_attribution",
+                attribution=escape(truncate(business.attribution, 140)),
+            )
+        )
+    return "\n".join(lines)
+
+
+def _catalog_reviews_text(business: Any, reviews: list[Any], lang: str) -> str:
+    lines = [t(lang, "catalog_reviews_title", name=escape(business.name)), ""]
+    if not reviews:
+        lines.append(t(lang, "catalog_reviews_empty"))
+        return "\n".join(lines)
+    for review in reviews:
+        body = ""
+        if review.body:
+            body = t(
+                lang,
+                "catalog_review_body",
+                body=escape(truncate(review.body, 120)),
+            )
+        lines.append(
+            t(
+                lang,
+                "catalog_review_item",
+                score=review.score,
+                name=escape(review.name),
+                date=format_date(review.created_at),
+                body=body,
+            )
+        )
+    return "\n".join(lines)
+
+
+async def _load_catalog(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: str,
+    lang: str,
+    state: dict[str, Any],
+) -> tuple[list[Any], int, int, int, str]:
+    pool = _catalog_pool(context)
+    if pool is None:
+        return [], 0, 1, 1, t(lang, "catalog_title")
+
+    mode = state.get("mode", "top")
+    page = max(1, int(state.get("page", 1)))
+    offset = (page - 1) * CATALOG_PAGE_SIZE
+
+    if mode == "search":
+        term = str(state.get("term", "")).strip()
+        items, total = await repository.search_catalog(
+            pool,
+            user_id,
+            term,
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = t(lang, "catalog_search")
+    elif mode == "category":
+        category = str(state.get("category", ""))
+        items, total = await repository.list_catalog(
+            pool,
+            user_id,
+            category=category,
+            sort="rating",
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = category
+    elif mode == "city":
+        city = str(state.get("city", ""))
+        items, total = await repository.list_catalog(
+            pool,
+            user_id,
+            city=city,
+            sort="rating",
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = city
+    elif mode == "favorites":
+        items, total = await repository.list_catalog(
+            pool,
+            user_id,
+            favorites_only=True,
+            sort="rating",
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = t(lang, "catalog_favorites")
+    elif mode == "new":
+        items, total = await repository.list_catalog(
+            pool,
+            user_id,
+            sort="newest",
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = t(lang, "catalog_new")
+    else:
+        items, total = await repository.list_catalog(
+            pool,
+            user_id,
+            sort="rating",
+            limit=CATALOG_PAGE_SIZE,
+            offset=offset,
+        )
+        title = t(lang, "catalog_top")
+
+    pages = max(1, (total + CATALOG_PAGE_SIZE - 1) // CATALOG_PAGE_SIZE)
+    if page > pages:
+        page = pages
+        state["page"] = page
+        offset = (page - 1) * CATALOG_PAGE_SIZE
+        if mode == "search":
+            items, total = await repository.search_catalog(
+                pool,
+                user_id,
+                str(state.get("term", "")),
+                limit=CATALOG_PAGE_SIZE,
+                offset=offset,
+            )
+        else:
+            items, total = await repository.list_catalog(
+                pool,
+                user_id,
+                category=state.get("category") if mode == "category" else None,
+                city=state.get("city") if mode == "city" else None,
+                sort="newest" if mode == "new" else "rating",
+                favorites_only=mode == "favorites",
+                limit=CATALOG_PAGE_SIZE,
+                offset=offset,
+            )
+        pages = max(1, (total + CATALOG_PAGE_SIZE - 1) // CATALOG_PAGE_SIZE)
+    return items, total, page, pages, title
+
+
+async def _catalog_list_payload(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: str,
+    lang: str,
+    state: dict[str, Any],
+) -> tuple[str, Any]:
+    items, total, page, pages, title = await _load_catalog(
+        context,
+        user_id,
+        lang,
+        state,
+    )
+    text = t(lang, "catalog_list_title", title=escape(title), total=total)
+    if not items:
+        text += "\n\n" + t(lang, "catalog_empty")
+    keyboard = catalog_list(
+        lang,
+        items,
+        page=page,
+        pages=pages,
+        back_callback=CALLBACK_CATALOG,
+    )
+    return text, keyboard
+
+
+async def _replace(
+    query: Any,
+    text: str,
+    keyboard: Any,
+    *,
+    photo_url: str | None = None,
+) -> None:
+    message = query.message
+    if not isinstance(message, Message):
+        return
+    sent = False
+    if photo_url:
+        try:
+            await message.reply_photo(
+                photo=photo_url,
+                caption=text,
+                parse_mode="HTML",
+                reply_markup=keyboard,
+            )
+            sent = True
+        except TelegramError:
+            sent = False
+    if not sent:
+        await message.reply_text(
+            text,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+            link_preview_options=NO_PREVIEW,
+        )
+    try:
+        await message.delete()
+    except TelegramError:
+        pass
+
+
+async def _show_catalog_home(
+    query: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+) -> None:
+    pool = _catalog_pool(context)
+    if pool is None:
+        await _safe_edit(
+            query,
+            t(lang, "catalog_disabled"),
+            back_menu(lang),
+        )
+        return
+    stats = await repository.get_catalog_stats(pool)
+    await _replace(
+        query,
+        _catalog_home_text(stats, lang),
+        catalog_menu(
+            lang,
+            businesses=stats.businesses,
+            reviews=stats.reviews,
+            people=stats.people,
+            webapp_url=_webapp_url(context),
+        ),
+    )
+
+
+async def _show_catalog_list(
+    query: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    user_id: str,
+    state: dict[str, Any],
+) -> None:
+    context.user_data["catalog_state"] = state
+    text, keyboard = await _catalog_list_payload(context, user_id, lang, state)
+    await _replace(query, text, keyboard)
+
+
+async def _show_catalog_business(
+    query: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    user_id: str,
+    business_id: str,
+) -> None:
+    pool = _catalog_pool(context)
+    if pool is None:
+        return
+    business = await repository.get_catalog_business(pool, user_id, business_id)
+    if business is None:
+        await _replace(query, t(lang, "catalog_empty"), catalog_nav_back(lang))
+        return
+    await _replace(
+        query,
+        _catalog_business_text(business, lang),
+        catalog_business(
+            lang,
+            business,
+            webapp_url=_webapp_url(context),
+            back_callback="cat:list",
+        ),
+        photo_url=business.cover_image_url,
+    )
+
+
+async def _show_catalog_reviews(
+    query: Any,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    user_id: str,
+    business_id: str,
+) -> None:
+    pool = _catalog_pool(context)
+    if pool is None:
+        return
+    business = await repository.get_catalog_business(pool, user_id, business_id)
+    if business is None:
+        await _replace(query, t(lang, "catalog_empty"), catalog_nav_back(lang))
+        return
+    reviews = await repository.list_catalog_reviews(pool, business_id)
+    await _replace(
+        query,
+        _catalog_reviews_text(business, reviews, lang),
+        catalog_reviews(lang, business_id),
+    )
+
+
+async def _handle_catalog_callback(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    data: str,
+) -> None:
+    query = update.callback_query
+    if query is None:
+        return
+
+    if not _catalog_enabled(context):
+        await query.answer(t(lang, "catalog_disabled"), show_alert=True)
+        await _safe_edit(query, t(lang, "catalog_disabled"), back_menu(lang))
+        return
+
+    user_id = await _catalog_user_id(update, context, lang)
+    if user_id is None:
+        await query.answer(t(lang, "catalog_error"), show_alert=True)
+        return
+
+    if data in (CALLBACK_CATALOG, CALLBACK_CATALOG_BACK):
+        await query.answer()
+        await _show_catalog_home(query, context, lang)
+        return
+
+    if data in (CALLBACK_CATALOG_TOP, CALLBACK_CATALOG_NEW, CALLBACK_CATALOG_FAVS):
+        mode = {
+            CALLBACK_CATALOG_TOP: "top",
+            CALLBACK_CATALOG_NEW: "new",
+            CALLBACK_CATALOG_FAVS: "favorites",
+        }[data]
+        await query.answer()
+        await _show_catalog_list(
+            query,
+            context,
+            lang,
+            user_id,
+            {"mode": mode, "page": 1},
+        )
+        return
+
+    if data == CALLBACK_CATALOG_CATS:
+        categories = await repository.list_catalog_categories(_catalog_pool(context))
+        context.user_data["catalog_categories"] = categories
+        await query.answer()
+        await _replace(
+            query,
+            t(lang, "catalog_categories_title"),
+            catalog_categories(lang, categories),
+        )
+        return
+
+    if data == CALLBACK_CATALOG_CITIES:
+        cities = await repository.list_catalog_cities(_catalog_pool(context))
+        context.user_data["catalog_cities"] = cities
+        await query.answer()
+        await _replace(
+            query,
+            t(lang, "catalog_cities_title"),
+            catalog_cities(lang, cities),
+        )
+        return
+
+    if data == CALLBACK_CATALOG_SEARCH:
+        context.user_data["catalog_search"] = True
+        await query.answer()
+        await _replace(
+            query,
+            t(lang, "catalog_search_prompt"),
+            catalog_nav_back(lang),
+        )
+        return
+
+    if data.startswith("cat:c:"):
+        try:
+            index = int(data.rsplit(":", 1)[1])
+        except ValueError:
+            index = -1
+        categories = context.user_data.get("catalog_categories") or []
+        if 0 <= index < len(categories):
+            category = categories[index][0]
+            await query.answer()
+            await _show_catalog_list(
+                query,
+                context,
+                lang,
+                user_id,
+                {"mode": "category", "category": category, "page": 1},
+            )
+            return
+        await query.answer(t(lang, "unknown_callback"), show_alert=True)
+        return
+
+    if data.startswith("cat:t:"):
+        try:
+            index = int(data.rsplit(":", 1)[1])
+        except ValueError:
+            index = -1
+        cities = context.user_data.get("catalog_cities") or []
+        if 0 <= index < len(cities):
+            city = cities[index][0]
+            await query.answer()
+            await _show_catalog_list(
+                query,
+                context,
+                lang,
+                user_id,
+                {"mode": "city", "city": city, "page": 1},
+            )
+            return
+        await query.answer(t(lang, "unknown_callback"), show_alert=True)
+        return
+
+    if data.startswith("cat:page:"):
+        state = context.user_data.get("catalog_state") or {"mode": "top", "page": 1}
+        try:
+            state["page"] = max(1, int(data.rsplit(":", 1)[1]))
+        except ValueError:
+            state["page"] = 1
+        await query.answer()
+        await _show_catalog_list(query, context, lang, user_id, state)
+        return
+
+    if data == "cat:list":
+        state = context.user_data.get("catalog_state")
+        if not isinstance(state, dict):
+            await query.answer()
+            await _show_catalog_home(query, context, lang)
+            return
+        await query.answer()
+        await _show_catalog_list(query, context, lang, user_id, state)
+        return
+
+    if data.startswith("cat:b:"):
+        business_id = data[len("cat:b:") :]
+        await query.answer()
+        await _show_catalog_business(query, context, lang, user_id, business_id)
+        return
+
+    if data.startswith("cat:rv:"):
+        business_id = data[len("cat:rv:") :]
+        await query.answer()
+        await _show_catalog_reviews(query, context, lang, user_id, business_id)
+        return
+
+    if data.startswith("cat:r:"):
+        payload = data[len("cat:r:") :]
+        try:
+            business_id, raw_score = payload.rsplit(":", 1)
+            score = int(raw_score)
+        except ValueError:
+            await query.answer(t(lang, "unknown_callback"), show_alert=True)
+            return
+        saved = await repository.upsert_catalog_review(
+            _catalog_pool(context),
+            user_id,
+            business_id,
+            score,
+        )
+        if saved is None:
+            await query.answer(t(lang, "catalog_rating_failed"), show_alert=True)
+            return
+        await query.answer(
+            t(lang, "catalog_rating_saved", score=score),
+            show_alert=True,
+        )
+        await _show_catalog_business(query, context, lang, user_id, business_id)
+        return
+
+    if data.startswith("cat:f:"):
+        business_id = data[len("cat:f:") :]
+        favorite = await repository.toggle_catalog_favorite(
+            _catalog_pool(context),
+            user_id,
+            business_id,
+        )
+        await query.answer(
+            t(lang, "catalog_favorited" if favorite else "catalog_unfavorited")
+        )
+        await _show_catalog_business(query, context, lang, user_id, business_id)
+        return
+
+    await query.answer(t(lang, "unknown_callback"), show_alert=True)
+
+
 async def start(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -307,7 +919,7 @@ async def start(
 
     await message.reply_text(
         _home_text(record, is_new, lang),
-        reply_markup=main_menu(lang, record.status),
+        reply_markup=_menu(context, lang, record.status),
         parse_mode="HTML",
         link_preview_options=NO_PREVIEW,
     )
@@ -335,10 +947,40 @@ async def on_text(
         )
         return
 
+    if context.user_data.pop("catalog_search", False):
+        if not _catalog_enabled(context):
+            await message.reply_text(
+                t(lang, "catalog_disabled"),
+                reply_markup=_menu(context, lang, record.status),
+                parse_mode="HTML",
+                link_preview_options=NO_PREVIEW,
+            )
+            return
+        term = (message.text or "").strip()
+        user_id = await _catalog_user_id(update, context, lang)
+        if not term or user_id is None:
+            await message.reply_text(
+                t(lang, "catalog_search_prompt"),
+                reply_markup=catalog_nav_back(lang),
+                parse_mode="HTML",
+                link_preview_options=NO_PREVIEW,
+            )
+            return
+        state = {"mode": "search", "term": term, "page": 1}
+        context.user_data["catalog_state"] = state
+        text, keyboard = await _catalog_list_payload(context, user_id, lang, state)
+        await message.reply_text(
+            text,
+            reply_markup=keyboard,
+            parse_mode="HTML",
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
     if is_new:
         await message.reply_text(
             _home_text(record, True, lang),
-            reply_markup=main_menu(lang, record.status),
+            reply_markup=_menu(context, lang, record.status),
             parse_mode="HTML",
             link_preview_options=NO_PREVIEW,
         )
@@ -347,7 +989,7 @@ async def on_text(
     if record.status == "pending":
         await message.reply_text(
             t(lang, "pending"),
-            reply_markup=main_menu(lang, "pending"),
+            reply_markup=_menu(context, lang, "pending"),
             parse_mode="HTML",
             link_preview_options=NO_PREVIEW,
         )
@@ -355,7 +997,7 @@ async def on_text(
 
     await message.reply_text(
         t(lang, "buttons_only"),
-        reply_markup=main_menu(lang, record.status),
+        reply_markup=_menu(context, lang, record.status),
         parse_mode="HTML",
         link_preview_options=NO_PREVIEW,
     )
@@ -394,6 +1036,17 @@ async def on_callback(
         return
 
     data = query.data or ""
+    if data.startswith(CATALOG_PREFIX):
+        try:
+            await _handle_catalog_callback(update, context, lang, data)
+        except Exception:
+            logger.exception("Catalog callback failed")
+            try:
+                await query.answer(t(lang, "catalog_error"), show_alert=True)
+            except TelegramError:
+                pass
+        return
+
     if data not in VALID_CALLBACKS:
         await query.answer(t(lang, "unknown_callback"), show_alert=True)
         return
@@ -408,7 +1061,7 @@ async def on_callback(
         await _safe_edit(
             query,
             _home_text(record, is_new, lang),
-            main_menu(lang, record.status),
+            _menu(context, lang, record.status),
         )
         return
 
@@ -481,7 +1134,7 @@ async def on_callback(
             + "\n\n"
             + _home_text(updated, False, new_lang)
         )
-        await _safe_edit(query, text, main_menu(new_lang, updated.status))
+        await _safe_edit(query, text, _menu(context, new_lang, updated.status))
         return
 
 

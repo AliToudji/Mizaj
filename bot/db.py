@@ -26,6 +26,20 @@ async def create_pool(settings: Settings) -> asyncpg.Pool:
     )
 
 
+async def create_catalog_pool(settings: Settings) -> asyncpg.Pool | None:
+    """Open the read/write catalog pool when it is configured."""
+
+    if not settings.catalog_database_url:
+        return None
+    return await asyncpg.create_pool(
+        dsn=settings.catalog_database_url,
+        min_size=1,
+        max_size=5,
+        command_timeout=30,
+        server_settings={"application_name": "mizaj-bot-catalog"},
+    )
+
+
 async def migrate(pool: asyncpg.Pool) -> int:
     """Apply pending SQL migrations and return how many were applied."""
 

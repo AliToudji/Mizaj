@@ -16,6 +16,7 @@ class Settings:
 
     bot_token: str
     database_url: str
+    catalog_database_url: str | None = None
     app_env: str = "production"
     log_level: str = "INFO"
     webapp_enabled: bool = False
@@ -67,10 +68,12 @@ def load_settings() -> Settings:
         raise RuntimeError("INIT_DATA_MAX_AGE must be positive")
 
     origin = os.getenv("WEBAPP_ORIGIN", "").strip() or None
+    catalog_database_url = os.getenv("CATALOG_DATABASE_URL", "").strip() or None
 
     return Settings(
         bot_token=token,
         database_url=database_url,
+        catalog_database_url=catalog_database_url,
         app_env=os.getenv("APP_ENV", "production").strip() or "production",
         log_level=log_level,
         webapp_enabled=_env_bool("WEBAPP_ENABLED", False),

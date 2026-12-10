@@ -2,6 +2,7 @@ import {
   ArrowRight,
   BadgeCheck,
   Clock,
+  Eye,
   Globe,
   Heart,
   Instagram,
@@ -32,6 +33,7 @@ import {
   fullName,
   kindLabel,
   pluralReviews,
+  safeImageUrl,
   safeWebsite,
   timeAgo,
   whatsappUrl,
@@ -128,8 +130,10 @@ export function BusinessPage() {
     );
   }
 
-  const { business, reviews, myReview } = data;
+  const { business, reviews, myReview, images } = data;
   const contacts = business.contacts ?? {};
+  const coverUrl = safeImageUrl(business.coverImageUrl);
+  const galleryImages = images.filter((image) => safeImageUrl(image.url));
   const isOwner = Boolean(user && business.ownerId === user.id);
   const emoji = categoryEmoji(business.category, business.kind);
 
@@ -267,7 +271,11 @@ export function BusinessPage() {
       </div>
 
       <section className="business-hero">
-        <div className="business-hero-bg" style={{ background: avatarGradient(business.name) }} />
+        {coverUrl ? (
+          <img className="business-hero-bg business-hero-photo" src={coverUrl} alt="" referrerPolicy="no-referrer" />
+        ) : (
+          <div className="business-hero-bg" style={{ background: avatarGradient(business.name) }} />
+        )}
         <div className="business-hero-overlay" />
         <div className="business-hero-avatar" aria-hidden="true">
           {emoji}
@@ -312,6 +320,27 @@ export function BusinessPage() {
         </div>
       )}
 
+      {galleryImages.length > 0 && (
+        <section className="info-card">
+          <h2>الصور</h2>
+          <div className="business-gallery">
+            {galleryImages.map((image) => (
+              <figure key={image.id} className="business-gallery-item">
+                <img
+                  src={safeImageUrl(image.url) ?? undefined}
+                  alt={image.caption ?? business.name}
+                  loading="lazy"
+                  referrerPolicy="no-referrer"
+                />
+                {(image.caption || image.attribution) && (
+                  <figcaption>{image.caption ?? image.attribution}</figcaption>
+                )}
+              </figure>
+            ))}
+          </div>
+        </section>
+      )}
+
       {business.description && (
         <section className="info-card">
           <h2>عن النشاط</h2>
@@ -327,6 +356,7 @@ export function BusinessPage() {
           {business.openingHours && (
             <InfoRow icon={Clock} label="ساعات العمل" value={business.openingHours} />
           )}
+          <InfoRow icon={Eye} label="المشاهدات" value={formatNumber(business.viewsCount)} />
           <InfoRow icon={Star} label="أُضيف في" value={formatDate(business.createdAt)} />
           {business.owner && (
             <InfoRow

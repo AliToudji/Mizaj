@@ -45,8 +45,20 @@ export interface Business {
   rating: number;
   reviewCount: number;
   isFavorite: boolean;
+  coverImageUrl?: string | null;
+  coverImageCaption?: string | null;
+  coverImageAttribution?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BusinessImage {
+  id: string;
+  url: string;
+  caption: string | null;
+  attribution: string | null;
+  isCover: boolean;
+  sortOrder: number;
 }
 
 export interface Review {
@@ -62,6 +74,7 @@ export interface BusinessDetail {
   business: Business;
   reviews: Review[];
   distribution: Array<{ rating: number; count: number }>;
+  images: BusinessImage[];
   myReview: Review | null;
 }
 

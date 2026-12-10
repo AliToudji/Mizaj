@@ -1,17 +1,31 @@
 import { BadgeCheck, ChevronLeft } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Business } from '../types';
-import { categoryEmoji, formatNumber, kindLabel, pluralReviews } from '../lib/format';
+import { categoryEmoji, formatNumber, kindLabel, pluralReviews, safeImageUrl } from '../lib/format';
 import { RatingStars } from './RatingStars';
 
 export function BusinessCard({ business }: { business: Business }) {
   const href = `/business/${business.slug || business.id}`;
   const emoji = categoryEmoji(business.category, business.kind);
+  const coverUrl = safeImageUrl(business.coverImageUrl);
+  const [coverFailed, setCoverFailed] = useState(false);
+  const showCover = coverUrl && !coverFailed;
 
   return (
     <Link to={href} className="business-card" aria-label={`${business.name} — ${business.category}`}>
       <div className="business-thumb" aria-hidden="true">
-        <span>{emoji}</span>
+        {showCover ? (
+          <img
+            src={coverUrl}
+            alt=""
+            loading="lazy"
+            referrerPolicy="no-referrer"
+            onError={() => setCoverFailed(true)}
+          />
+        ) : (
+          <span>{emoji}</span>
+        )}
       </div>
       <div className="business-card-body">
         <div className="business-card-top">

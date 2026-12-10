@@ -120,6 +120,11 @@ export function safeWebsite(url: string): string {
   return `https://${trimmed}`;
 }
 
+export function safeImageUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  return /^https:\/\//i.test(url.trim()) ? url.trim() : null;
+}
+
 export function truncate(value: string, length: number): string {
   if (value.length <= length) return value;
   return `${value.slice(0, length).trimEnd()}…`;

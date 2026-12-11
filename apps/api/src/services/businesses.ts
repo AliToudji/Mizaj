@@ -3,6 +3,16 @@ import type { Database } from '../db.js';
 import { withTransaction } from '../db.js';
 import { ApiError } from '../errors.js';
 import { mapBusiness, mapImage, mapPublicUser, mapReview } from '../mappers.js';
+import { distanceMetersSql } from './geo.js';
+import {
+  getBusinessFollowedActivity,
+  getFollowingFeed,
+  recordBusinessCreatedActivity,
+  recordFavoriteActivity,
+  recordReviewActivity,
+  removeFavoriteActivity,
+  removeReviewActivity,
+} from './social.js';
 
 export type BusinessKind = 'store' | 'place' | 'service';
 export type BusinessSort = 'newest' | 'rating' | 'reviews' | 'name';
@@ -26,9 +36,28 @@ export interface BusinessInput {
   address?: string | null;
   contacts: Record<string, string>;
   openingHours?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
 }
 
-const BUSINESS_SELECT = `
+export interface NearbyOptions {
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  limit: number;
+  kind?: BusinessKind | null;
+  category?: string | null;
+}
+
+const BUSINESS_SELECT = businessSelect();
+
+/**
+ * `BUSINESS_SELECT` plus extra projection columns. Always projects `b.*`
+ * fields through `mapBusiness`; `extraColumns` is appended to the select list
+ * (it must start with a comma).
+ */
+function businessSelect(extraColumns = ''): string {
+  return `
   select b.id, b.owner_id, b.kind, b.name, b.slug, b.category, b.description,
          b.city, b.address, b.contacts, b.opening_hours, b.verified_at,
          b.views_count, b.created_at, b.updated_at, b.status,
@@ -40,7 +69,7 @@ const BUSINESS_SELECT = `
          ci.caption as cover_image_caption,
          ci.attribution as cover_image_attribution,
          ou.first_name as owner_first_name, ou.last_name as owner_last_name,
-         ou.username as owner_username, ou.photo_url as owner_photo_url
+         ou.username as owner_username, ou.photo_url as owner_photo_url${extraColumns}
   from businesses b
   left join business_stats s on s.id = b.id
   left join favorites f on f.business_id = b.id and f.user_id = $1::uuid
@@ -52,6 +81,14 @@ const BUSINESS_SELECT = `
     limit 1
   ) ci on true
   left join users ou on ou.id = b.owner_id
+`;
+}
+
+const REVIEW_SELECT = `
+  select r.id, r.rating, r.body, r.created_at, r.updated_at,
+         u.id as user_id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium
+  from reviews r
+  join users u on u.id = r.user_id
 `;
 
 const ORDER_BY: Record<BusinessSort, string> = {
@@ -137,21 +174,46 @@ async function getBusinessRow(
   return result.rows[0] ?? null;
 }
 
-export async function getBusiness(db: Database, idOrSlug: string, userId?: string | null) {
+/**
+ * Records a view once per viewer per day. Returns true only when the row was
+ * actually inserted, so `businesses.views_count` never double counts.
+ */
+async function registerBusinessView(
+  db: Database,
+  businessId: string,
+  viewerKey: string | null,
+): Promise<boolean> {
+  if (!viewerKey) return false;
+  const result = await db.query(
+    `insert into business_views (business_id, viewer_key)
+     values ($1, $2)
+     on conflict (business_id, viewer_key, viewed_on) do nothing
+     returning business_id`,
+    [businessId, viewerKey],
+  );
+  return (result.rowCount ?? 0) > 0;
+}
+
+export async function getBusiness(
+  db: Database,
+  idOrSlug: string,
+  userId?: string | null,
+  viewerKey?: string | null,
+) {
   const row = await getBusinessRow(db, idOrSlug, userId);
   if (!row) {
     throw new ApiError(404, 'business_not_found', 'النشاط غير موجود أو لم يعد منشورًا.');
   }
 
-  await db.query('update businesses set views_count = views_count + 1 where id = $1', [row.id]);
+  const counted = await registerBusinessView(db, row.id, viewerKey ?? null);
+  if (counted) {
+    await db.query('update businesses set views_count = views_count + 1 where id = $1', [row.id]);
+  }
 
   const reviewsResult = await db.query(
-    `select r.id, r.rating, r.body, r.created_at, r.updated_at,
-            u.id as user_id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium
-     from reviews r
-     join users u on u.id = r.user_id
+    `${REVIEW_SELECT}
      where r.business_id = $1 and r.status = 'published'
-     order by r.created_at desc
+     order by r.created_at desc, r.id desc
      limit 50`,
     [row.id],
   );
@@ -166,7 +228,8 @@ export async function getBusiness(db: Database, idOrSlug: string, userId?: strin
   );
 
   const imagesResult = await db.query(
-    `select id, url, source, license, attribution, caption, is_cover, sort_order
+    `select id, url, source, license, attribution, caption, match_type,
+            source_url, uploaded_by, width, height, is_cover, sort_order
      from business_images
      where business_id = $1
      order by is_cover desc, sort_order asc, created_at asc`,
@@ -176,16 +239,17 @@ export async function getBusiness(db: Database, idOrSlug: string, userId?: strin
   let myReview = null;
   if (userId) {
     const myReviewResult = await db.query(
-      `select r.id, r.rating, r.body, r.created_at, r.updated_at,
-              u.id as user_id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium
-       from reviews r
-       join users u on u.id = r.user_id
+      `${REVIEW_SELECT}
        where r.business_id = $1 and r.user_id = $2 and r.status = 'published'
        limit 1`,
       [row.id, userId],
     );
     myReview = myReviewResult.rows[0] ? mapReview(myReviewResult.rows[0]) : null;
   }
+
+  const followedActivity = userId
+    ? await getBusinessFollowedActivity(db, row.id, userId, 5)
+    : [];
 
   return {
     business: mapBusiness(row),
@@ -196,11 +260,12 @@ export async function getBusiness(db: Database, idOrSlug: string, userId?: strin
     })),
     images: imagesResult.rows.map(mapImage),
     myReview,
+    followedActivity,
   };
 }
 
 export async function getHome(db: Database, userId?: string | null) {
-  const [latest, topRated, places, categories, stats, people] = await Promise.all([
+  const [latest, topRated, places, categories, stats, people, suggested] = await Promise.all([
     listBusinesses(db, { sort: 'newest', limit: 6, offset: 0 }, userId),
     listBusinesses(db, { sort: 'rating', limit: 6, offset: 0 }, userId),
     listBusinesses(db, { kind: 'place', sort: 'newest', limit: 4, offset: 0 }, userId),
@@ -220,14 +285,49 @@ export async function getHome(db: Database, userId?: string | null) {
     ),
     db.query(
       `select u.id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium,
-              u.role, u.created_at, count(r.id)::int as reviews_count
+              u.role, u.created_at,
+              count(r.id)::int as reviews_count,
+              (select count(*)::int from follows f where f.following_id = u.id) as followers_count,
+              (select count(*)::int from follows f where f.follower_id = u.id) as following_count,
+              exists(
+                select 1 from follows f
+                where f.follower_id = $1::uuid and f.following_id = u.id
+              ) as is_following
        from users u
        left join reviews r on r.user_id = u.id and r.status = 'published'
        group by u.id
        order by u.created_at desc
        limit 6`,
+      [userId ?? null],
+    ),
+    db.query(
+      `select u.id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium,
+              u.role, u.created_at,
+              (select count(*)::int from reviews r
+               where r.user_id = u.id and r.status = 'published') as reviews_count,
+              (select count(*)::int from follows f
+               where f.following_id = u.id) as followers_count,
+              (select count(*)::int from follows f
+               where f.follower_id = u.id) as following_count,
+              exists(
+                select 1 from follows f
+                where f.follower_id = $1::uuid and f.following_id = u.id
+              ) as is_following
+       from users u
+       where ($1::uuid is null or u.id <> $1::uuid)
+         and ($1::uuid is null or not exists (
+           select 1 from follows f
+           where f.follower_id = $1::uuid and f.following_id = u.id
+         ))
+       order by followers_count desc, reviews_count desc, u.created_at desc
+       limit 6`,
+      [userId ?? null],
     ),
   ]);
+
+  const followingFeed = userId
+    ? (await getFollowingFeed(db, userId, 6, 0)).items
+    : [];
 
   return {
     latest: latest.items,
@@ -243,6 +343,8 @@ export async function getHome(db: Database, userId?: string | null) {
       people: Number(stats.rows[0]?.people ?? 0),
     },
     people: people.rows.map(mapPublicUser),
+    suggestedPeople: suggested.rows.map(mapPublicUser),
+    followingFeed,
   };
 }
 
@@ -341,6 +443,85 @@ export async function searchSuggestions(db: Database, q: string) {
   };
 }
 
+export async function listNearbyBusinesses(
+  db: Database,
+  options: NearbyOptions,
+  userId?: string | null,
+) {
+  const values: unknown[] = [userId ?? null];
+  const param = (value: unknown): string => {
+    values.push(value);
+    return `$${values.length}`;
+  };
+
+  const distance = distanceMetersSql(param(options.lat), param(options.lng));
+  const clauses = [
+    `b.status = 'published'`,
+    'b.latitude is not null',
+    'b.longitude is not null',
+    `${distance} <= ${param(options.radiusMeters)}`,
+  ];
+  if (options.kind) clauses.push(`b.kind = ${param(options.kind)}`);
+  const category = options.category?.trim() ?? '';
+  if (category) clauses.push(`b.category = ${param(category)}`);
+  const limit = param(Math.min(Math.max(Math.trunc(options.limit) || 1, 1), 50));
+
+  const result = await db.query(
+    `${businessSelect(`,\n         ${distance} as distance_meters`)}
+     where ${clauses.join('\n       and ')}
+     order by distance_meters asc, coalesce(s.rating, 0) desc, b.name asc
+     limit ${limit}`,
+    values,
+  );
+
+  return result.rows.map((row) => ({
+    ...mapBusiness(row),
+    distanceMeters: Math.round(Number(row.distance_meters ?? 0)),
+  }));
+}
+
+export async function listBusinessReviews(
+  db: Database,
+  idOrSlug: string,
+  page: number,
+  limit: number,
+) {
+  const business = await db.query(
+    `select id from businesses where (id::text = $1 or slug = $1) and status = 'published'`,
+    [idOrSlug],
+  );
+  const businessId: string | undefined = business.rows[0]?.id;
+  if (!businessId) {
+    throw new ApiError(404, 'business_not_found', 'النشاط غير موجود أو لم يعد منشورًا.');
+  }
+
+  const safeLimit = Math.min(Math.max(Math.trunc(limit) || 1, 1), 50);
+  const safePage = Math.min(Math.max(Math.trunc(page) || 1, 1), 100);
+
+  const [reviewsResult, countResult] = await Promise.all([
+    db.query(
+      `${REVIEW_SELECT}
+       where r.business_id = $1 and r.status = 'published'
+       order by r.created_at desc, r.id desc
+       limit $2 offset $3`,
+      [businessId, safeLimit, (safePage - 1) * safeLimit],
+    ),
+    db.query(
+      `select count(*)::int as total
+       from reviews
+       where business_id = $1 and status = 'published'`,
+      [businessId],
+    ),
+  ]);
+
+  return {
+    items: reviewsResult.rows.map(mapReview),
+    total: Number(countResult.rows[0]?.total ?? 0),
+    page: safePage,
+    limit: safeLimit,
+  };
+}
+
 export async function getFavorites(db: Database, userId: string) {
   const result = await db.query(
     `${BUSINESS_SELECT}
@@ -380,8 +561,9 @@ export async function createBusiness(
 ) {
   const result = await db.query(
     `insert into businesses (
-       owner_id, kind, name, slug, category, description, city, address, contacts, opening_hours, status
-     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
+       owner_id, kind, name, slug, category, description, city, address, contacts,
+       opening_hours, latitude, longitude, status
+     ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11, $12, $13)
      returning id`,
     [
       userId,
@@ -394,6 +576,8 @@ export async function createBusiness(
       input.address ?? null,
       JSON.stringify(input.contacts ?? {}),
       input.openingHours ?? null,
+      input.latitude ?? null,
+      input.longitude ?? null,
       status,
     ],
   );
@@ -402,6 +586,12 @@ export async function createBusiness(
   if (!row) {
     throw new ApiError(500, 'business_create_failed', 'تعذّر إنشاء النشاط.');
   }
+  await recordBusinessCreatedActivity(
+    db,
+    userId,
+    row.id,
+    input.description?.slice(0, 280) ?? null,
+  );
   return mapBusiness(row);
 }
 
@@ -427,6 +617,8 @@ export async function updateBusiness(
   if (input.address !== undefined) push('address', input.address);
   if (input.contacts !== undefined) push('contacts', JSON.stringify(input.contacts));
   if (input.openingHours !== undefined) push('opening_hours', input.openingHours);
+  if (input.latitude !== undefined) push('latitude', input.latitude);
+  if (input.longitude !== undefined) push('longitude', input.longitude);
 
   if (fields.length === 0) {
     throw new ApiError(400, 'empty_update', 'لا توجد بيانات للتحديث.');
@@ -497,6 +689,14 @@ export async function upsertReview(
     [businessId, userId, rating, body],
   );
 
+  await recordReviewActivity(db, {
+    actorId: userId,
+    businessId,
+    reviewId: result.rows[0].id,
+    rating,
+    excerpt: body?.slice(0, 280) ?? null,
+  });
+
   const reviewResult = await db.query(
     `select r.id, r.rating, r.body, r.created_at, r.updated_at,
             u.id as user_id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium
@@ -520,11 +720,12 @@ export async function hideReview(db: Database, userId: string, reviewId: string)
   if (!result.rows[0]) {
     throw new ApiError(404, 'review_not_found', 'المراجعة غير موجودة أو لا تملكها.');
   }
+  await removeReviewActivity(db, reviewId);
   return { hidden: true };
 }
 
 export async function toggleFavorite(db: Database, userId: string, businessId: string) {
-  return withTransaction(db, async (client) => {
+  const result = await withTransaction(db, async (client) => {
     const business = await client.query(
       `select id from businesses where id = $1 and status = 'published'`,
       [businessId],
@@ -552,6 +753,14 @@ export async function toggleFavorite(db: Database, userId: string, businessId: s
     ]);
     return { favorite: true };
   });
+
+  if (result.favorite) {
+    await recordFavoriteActivity(db, userId, businessId);
+  } else {
+    await removeFavoriteActivity(db, userId, businessId);
+  }
+
+  return result;
 }
 
 export async function listPendingBusinesses(db: Database, limit = 50) {

@@ -1,5 +1,5 @@
-import { Plus, RefreshCw } from 'lucide-react';
-import { useState } from 'react';
+import { Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BusinessCard } from '../components/BusinessCard';
 import { Chips } from '../components/Chips';
@@ -7,15 +7,9 @@ import { EmptyState } from '../components/EmptyState';
 import { PageHeading } from '../components/PageHeading';
 import { SearchInput } from '../components/SearchInput';
 import { SkeletonList } from '../components/SkeletonList';
-import {
-  CITIES,
-  KIND_META,
-  PLACE_CATEGORIES,
-  SORT_OPTIONS,
-  STORE_CATEGORIES,
-} from '../lib/categories';
+import { CITIES, KIND_META, SORT_OPTIONS, categoriesForKind } from '../lib/categories';
 import { formatNumber } from '../lib/format';
-import { useBusinesses, useDebouncedValue } from '../lib/queries';
+import { useBusinesses, useDebouncedValue, useMeta } from '../lib/queries';
 import type { BusinessKind, BusinessSort } from '../types';
 
 interface BusinessListPageProps {
@@ -32,7 +26,41 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
   const [page, setPage] = useState(1);
   const debouncedQuery = useDebouncedValue(query, 320);
   const Icon = KIND_META[kind].icon;
-  const categories = kind === 'store' ? STORE_CATEGORIES : PLACE_CATEGORIES;
+  const { data: meta } = useMeta();
+
+  const { categoryOptions, cityOptions, kindTotal } = useMemo(() => {
+    const categories: Array<{ value: string; label: string; count?: number }> = meta
+      ? (meta.kindCategories ?? [])
+          .filter((item) => item.kind === kind)
+          .map((item) => ({ value: item.category, label: item.category, count: item.count }))
+      : categoriesForKind(kind).map((item) => ({ value: item, label: item }));
+
+    const cities: Array<{ value: string; label: string; count?: number }> = meta
+      ? (meta.kindCities ?? [])
+          .filter((item) => item.kind === kind)
+          .map((item) => ({ value: item.city, label: item.city, count: item.count }))
+      : CITIES.map((item) => ({ value: item, label: item }));
+
+    return {
+      categoryOptions: categories,
+      cityOptions: cities,
+      kindTotal: meta?.kindStats?.find((item) => item.kind === kind)?.count,
+    };
+  }, [meta, kind]);
+
+  useEffect(() => {
+    if (category !== 'all' && !categoryOptions.some((item) => item.value === category)) {
+      setCategory('all');
+      setPage(1);
+    }
+  }, [category, categoryOptions]);
+
+  useEffect(() => {
+    if (city !== 'all' && !cityOptions.some((item) => item.value === city)) {
+      setCity('all');
+      setPage(1);
+    }
+  }, [city, cityOptions]);
 
   const { data, isLoading, isFetching, isError, error, refetch } = useBusinesses({
     kind,
@@ -43,6 +71,8 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
     page,
     limit: 20,
   });
+
+  const filtersActive = category !== 'all' || city !== 'all' || debouncedQuery.trim() !== '';
 
   const updateQuery = (value: string) => {
     setQuery(value);
@@ -64,13 +94,20 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
     setPage(1);
   };
 
+  const resetFilters = () => {
+    setQuery('');
+    setCategory('all');
+    setCity('all');
+    setPage(1);
+  };
+
   return (
     <div className="page list-page">
       <PageHeading
         title={title}
         subtitle={subtitle}
         icon={Icon}
-        badge={data ? formatNumber(data.total) : undefined}
+        badge={data ? formatNumber(data.total) : kindTotal ? formatNumber(kindTotal) : undefined}
       />
 
       <SearchInput
@@ -81,8 +118,8 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
 
       <Chips
         options={[
-          { value: 'all', label: 'الكل' },
-          ...categories.map((item) => ({ value: item, label: item })),
+          { value: 'all', label: 'الكل', count: kindTotal },
+          ...categoryOptions,
         ]}
         value={category}
         onChange={updateCategory}
@@ -94,9 +131,10 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
           <span>المدينة</span>
           <select value={city} onChange={(event) => updateCity(event.target.value)}>
             <option value="all">كل المدن</option>
-            {CITIES.map((item) => (
-              <option key={item} value={item}>
-                {item}
+            {cityOptions.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+                {typeof item.count === 'number' ? ` (${formatNumber(item.count)})` : ''}
               </option>
             ))}
           </select>
@@ -115,6 +153,29 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
           </select>
         </label>
       </div>
+
+      {filtersActive && (
+        <div className="active-filters">
+          <span>
+            <SlidersHorizontal size={14} />
+            {category !== 'all' && <b>{category}</b>}
+            {category !== 'all' && city !== 'all' && <span className="dot" aria-hidden="true">·</span>}
+            {city !== 'all' && <b>{city}</b>}
+            {debouncedQuery.trim() && (
+              <>
+                {(category !== 'all' || city !== 'all') && (
+                  <span className="dot" aria-hidden="true">·</span>
+                )}
+                <b>«{debouncedQuery.trim()}»</b>
+              </>
+            )}
+          </span>
+          <button type="button" className="clear-filters" onClick={resetFilters}>
+            <X size={14} />
+            مسح الفلاتر
+          </button>
+        </div>
+      )}
 
       {isError && (
         <div className="inline-error">
@@ -150,6 +211,18 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
             </button>
           )}
         </>
+      ) : filtersActive ? (
+        <EmptyState
+          icon={SlidersHorizontal}
+          title="لا توجد نتائج بهذه الفلاتر"
+          text="جرّب مدينة أو تصنيفًا آخر، أو امسح الفلاتر لعرض كل الأماكن."
+          action={
+            <button type="button" className="btn btn-primary" onClick={resetFilters}>
+              <X size={17} />
+              مسح الفلاتر
+            </button>
+          }
+        />
       ) : (
         <EmptyState
           icon={Icon}

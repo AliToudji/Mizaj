@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useEffect } from 'react';
+import { Loader2 } from 'lucide-react';
+import { lazy, Suspense, useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/AppShell';
 import { ErrorScreen } from './components/ErrorScreen';
@@ -10,6 +11,7 @@ import { AboutPage } from './pages/AboutPage';
 import { AddPage } from './pages/AddPage';
 import { BusinessPage } from './pages/BusinessPage';
 import { FavoritesPage } from './pages/FavoritesPage';
+import { FollowingPage } from './pages/FollowingPage';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { PeoplePage } from './pages/PeoplePage';
@@ -18,6 +20,22 @@ import { PlacesPage } from './pages/PlacesPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { SearchPage } from './pages/SearchPage';
 import { StoresPage } from './pages/StoresPage';
+
+// Leaflet is heavy: keep it (and the map page) out of the entry chunk.
+const MapPage = lazy(() =>
+  import('./pages/MapPage').then((module) => ({ default: module.MapPage })),
+);
+
+function MapPageFallback() {
+  return (
+    <div className="map-page map-page-loading" role="status" aria-live="polite">
+      <span className="map-status">
+        <Loader2 size={16} className="spin" aria-hidden="true" />
+        جارٍ تحميل الخريطة...
+      </span>
+    </div>
+  );
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -58,8 +76,17 @@ function AppRoutes() {
           <Route index element={<HomePage />} />
           <Route path="stores" element={<StoresPage />} />
           <Route path="places" element={<PlacesPage />} />
+          <Route
+            path="map"
+            element={
+              <Suspense fallback={<MapPageFallback />}>
+                <MapPage />
+              </Suspense>
+            }
+          />
           <Route path="people" element={<PeoplePage />} />
           <Route path="people/:id" element={<PersonPage />} />
+          <Route path="following" element={<FollowingPage />} />
           <Route path="business/:id" element={<BusinessPage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="add" element={<AddPage />} />

@@ -8,6 +8,8 @@ export interface AppConfig {
   corsOrigins: string[];
   authMaxAgeSeconds: number;
   logLevel: string;
+  uploadDir: string;
+  maxUploadMb: number;
 }
 
 const DEFAULT_ORIGINS = [
@@ -49,6 +51,8 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
     authMaxAgeSeconds:
       overrides.authMaxAgeSeconds ?? Number(process.env.AUTH_MAX_AGE_SECONDS ?? 86400),
     logLevel: overrides.logLevel ?? process.env.LOG_LEVEL ?? 'info',
+    uploadDir: overrides.uploadDir ?? process.env.UPLOAD_DIR ?? './uploads',
+    maxUploadMb: overrides.maxUploadMb ?? Number(process.env.MAX_UPLOAD_MB ?? 5),
   };
 
   if (config.jwtSecret.length < 32) {
@@ -56,6 +60,9 @@ export function loadConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   }
   if (!Number.isFinite(config.port) || config.port <= 0) {
     throw new Error('PORT must be a positive number');
+  }
+  if (!Number.isFinite(config.maxUploadMb) || config.maxUploadMb <= 0) {
+    throw new Error('MAX_UPLOAD_MB must be a positive number');
   }
   return config;
 }

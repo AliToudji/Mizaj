@@ -12,6 +12,12 @@ export function mapPublicUser(row: Row) {
     preferredLanguage: row.preferred_language ?? 'ar',
     createdAt: row.created_at,
     reviewsCount: row.reviews_count !== undefined ? Number(row.reviews_count) : undefined,
+    followersCount:
+      row.followers_count !== undefined ? Number(row.followers_count) : undefined,
+    followingCount:
+      row.following_count !== undefined ? Number(row.following_count) : undefined,
+    isFollowing: row.is_following !== undefined ? Boolean(row.is_following) : undefined,
+    followsYou: row.follows_you !== undefined ? Boolean(row.follows_you) : undefined,
   };
 }
 
@@ -76,8 +82,37 @@ export function mapImage(row: Row) {
     license: row.license ?? null,
     attribution: row.attribution ?? null,
     caption: row.caption ?? null,
+    matchType: row.match_type ?? 'category',
+    sourceUrl: row.source_url ?? null,
+    uploadedBy: row.uploaded_by ?? null,
+    width: row.width !== null && row.width !== undefined ? Number(row.width) : null,
+    height: row.height !== null && row.height !== undefined ? Number(row.height) : null,
     isCover: Boolean(row.is_cover),
     sortOrder: Number(row.sort_order ?? 0),
+  };
+}
+
+export function mapActivity(row: Row) {
+  return {
+    id: row.id,
+    type: row.type,
+    rating: row.rating !== null && row.rating !== undefined ? Number(row.rating) : null,
+    excerpt: row.excerpt ?? null,
+    createdAt: row.created_at,
+    actor: mapPublicUser(row),
+    business: row.business_id
+      ? {
+          id: row.business_id,
+          name: row.business_name,
+          slug: row.business_slug,
+          kind: row.business_kind,
+          category: row.business_category,
+          city: row.business_city ?? null,
+          rating: Number(row.business_rating ?? 0),
+          reviewCount: Number(row.business_review_count ?? 0),
+          coverImageUrl: row.business_cover_url ?? null,
+        }
+      : null,
   };
 }
 

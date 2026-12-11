@@ -1,4 +1,5 @@
 import type { BusinessKind, PublicUser } from '../types';
+import { resolveMediaUrl } from './api';
 
 export function fullName(user: Pick<PublicUser, 'firstName' | 'lastName'> | null | undefined): string {
   if (!user) return 'مستخدم مزاج';
@@ -121,8 +122,7 @@ export function safeWebsite(url: string): string {
 }
 
 export function safeImageUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  return /^https:\/\//i.test(url.trim()) ? url.trim() : null;
+  return resolveMediaUrl(url);
 }
 
 export function truncate(value: string, length: number): string {

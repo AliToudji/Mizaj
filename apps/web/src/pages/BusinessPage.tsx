@@ -1,10 +1,14 @@
 import {
   ArrowRight,
   BadgeCheck,
+  Camera,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Eye,
   Globe,
   Heart,
+  ImagePlus,
   Instagram,
   Loader2,
   Mail,
@@ -16,11 +20,14 @@ import {
   Star,
   Trash2,
   UserRound,
+  X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ActivityCard } from '../components/ActivityCard';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
+import { MapPreview } from '../components/MapPreview';
 import { RatingStars } from '../components/RatingStars';
 import { SkeletonList } from '../components/SkeletonList';
 import { useAuth } from '../context/AuthContext';
@@ -38,14 +45,18 @@ import {
   timeAgo,
   whatsappUrl,
 } from '../lib/format';
+import { prepareImage } from '../lib/images';
 import {
   useBusiness,
+  useDeleteBusinessImage,
   useDeleteReview,
+  useSetBusinessCover,
   useToggleFavorite,
+  useUploadBusinessImage,
   useUpsertReview,
 } from '../lib/queries';
 import { haptic, openExternalLink, openTelegramLink, shareLink } from '../lib/telegram';
-import type { Business } from '../types';
+import type { Business, BusinessImage } from '../types';
 
 function InfoRow({
   icon: Icon,
@@ -76,11 +87,18 @@ export function BusinessPage() {
   const { toast } = useToast();
   const { data, isLoading, isError, refetch } = useBusiness(id);
   const favoriteMutation = useToggleFavorite();
-  const reviewMutation = useUpsertReview(id ?? '');
+  const businessId = data?.business.id ?? '';
+  const reviewMutation = useUpsertReview(businessId);
   const deleteReviewMutation = useDeleteReview();
+  const uploadImage = useUploadBusinessImage(businessId);
+  const deleteImage = useDeleteBusinessImage(businessId);
+  const setCover = useSetBusinessCover(businessId);
 
   const [rating, setRating] = useState(5);
   const [body, setBody] = useState('');
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (data?.myReview) {
@@ -88,6 +106,33 @@ export function BusinessPage() {
       setBody(data.myReview.body ?? '');
     }
   }, [data?.myReview]);
+
+  const imageCount = data?.images.length ?? 0;
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [lightboxIndex]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setLightboxIndex(null);
+      if (event.key === 'ArrowLeft' && imageCount > 1) {
+        setLightboxIndex((index) => (index === null ? null : (index + 1) % imageCount));
+      }
+      if (event.key === 'ArrowRight' && imageCount > 1) {
+        setLightboxIndex((index) =>
+          index === null ? null : (index - 1 + imageCount) % imageCount,
+        );
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [lightboxIndex, imageCount]);
 
   const distribution = useMemo(() => {
     const map = new Map<number, number>();
@@ -131,11 +176,16 @@ export function BusinessPage() {
   }
 
   const { business, reviews, myReview, images } = data;
+  const followedActivity = data.followedActivity ?? [];
   const contacts = business.contacts ?? {};
   const coverUrl = safeImageUrl(business.coverImageUrl);
   const galleryImages = images.filter((image) => safeImageUrl(image.url));
+  const activeImage =
+    lightboxIndex === null ? null : (galleryImages[lightboxIndex] ?? null);
   const isOwner = Boolean(user && business.ownerId === user.id);
   const emoji = categoryEmoji(business.category, business.kind);
+  const hasCoordinates =
+    typeof business.latitude === 'number' && typeof business.longitude === 'number';
 
   const toggleFavorite = () => {
     if (status !== 'authenticated') {
@@ -151,6 +201,50 @@ export function BusinessPage() {
         toast(error instanceof Error ? error.message : 'تعذّر تحديث المفضلة.', 'error');
       },
     });
+  };
+
+  const uploadPhoto = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const prepared = await prepareImage(file);
+      await uploadImage.mutateAsync({ dataUrl: prepared.dataUrl });
+      haptic('success');
+      toast('أُضيفت الصورة إلى النشاط', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'تعذّر رفع الصورة.', 'error');
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const removePhoto = async (image: BusinessImage) => {
+    if (!window.confirm('هل تريد حذف هذه الصورة؟')) return;
+    try {
+      await deleteImage.mutateAsync(image.id);
+      setLightboxIndex(null);
+      toast('حُذفت الصورة', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'تعذّر حذف الصورة.', 'error');
+    }
+  };
+
+  const makeCover = async (image: BusinessImage) => {
+    try {
+      await setCover.mutateAsync(image.id);
+      toast('أصبحت الصورة غلاف النشاط', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'تعذّر تحديث الغلاف.', 'error');
+    }
+  };
+
+  const matchLabel = (image: BusinessImage): string => {
+    if (image.matchType === 'upload') return 'من صاحب النشاط';
+    if (image.matchType === 'exact') return 'صورة حقيقية';
+    if (image.matchType === 'nearby') return 'من محيط المكان';
+    return 'صورة توضيحية';
   };
 
   const share = async () => {
@@ -290,6 +384,12 @@ export function BusinessPage() {
               </span>
             )}
             {isOwner && <span className="owner-pill">نشاطك</span>}
+            {galleryImages.length > 0 && (
+              <span className="photo-pill">
+                <Camera size={13} />
+                {formatNumber(galleryImages.length)}
+              </span>
+            )}
           </div>
           <h1>{business.name}</h1>
           <div className="business-hero-meta">
@@ -320,26 +420,94 @@ export function BusinessPage() {
         </div>
       )}
 
-      {galleryImages.length > 0 && (
-        <section className="info-card">
-          <h2>الصور</h2>
-          <div className="business-gallery">
-            {galleryImages.map((image) => (
-              <figure key={image.id} className="business-gallery-item">
-                <img
-                  src={safeImageUrl(image.url) ?? undefined}
-                  alt={image.caption ?? business.name}
-                  loading="lazy"
-                  referrerPolicy="no-referrer"
+      {galleryImages.length > 0 || isOwner ? (
+        <section className="info-card gallery-card">
+          <div className="gallery-head">
+            <div>
+              <h2>صور المكان</h2>
+              <p>
+                {galleryImages.length > 0
+                  ? `${formatNumber(galleryImages.length)} صورة من المكان والمحيط`
+                  : 'أضف صورًا حقيقية لتساعد الناس على التعرف على المكان.'}
+              </p>
+            </div>
+            {isOwner && (
+              <>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  hidden
+                  onChange={(event) => void uploadPhoto(event)}
                 />
-                {(image.caption || image.attribution) && (
-                  <figcaption>{image.caption ?? image.attribution}</figcaption>
-                )}
-              </figure>
-            ))}
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingImage || galleryImages.length >= 12}
+                >
+                  {uploadingImage ? (
+                    <Loader2 size={16} className="spin" />
+                  ) : (
+                    <ImagePlus size={16} />
+                  )}
+                  {uploadingImage ? 'جارٍ الرفع...' : 'أضف صورة'}
+                </button>
+              </>
+            )}
           </div>
+
+          {galleryImages.length === 0 ? (
+            <button
+              type="button"
+              className="gallery-empty"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={uploadingImage}
+            >
+              <span className="gallery-empty-icon">
+                <ImagePlus size={26} />
+              </span>
+              <strong>أضف أول صورة لنشاطك</strong>
+              <span>JPG أو PNG أو WebP — تُضغط تلقائيًا قبل الرفع.</span>
+            </button>
+          ) : (
+            <div className="business-gallery">
+              {galleryImages.map((image, index) => (
+                <figure key={image.id} className="business-gallery-item">
+                  <button
+                    type="button"
+                    className="gallery-open"
+                    onClick={() => setLightboxIndex(index)}
+                    aria-label={image.caption ?? `صورة ${index + 1} من ${business.name}`}
+                  >
+                    <img
+                      src={safeImageUrl(image.url) ?? undefined}
+                      alt={image.caption ?? business.name}
+                      loading="lazy"
+                      referrerPolicy="no-referrer"
+                    />
+                    <span className={`gallery-match match-${image.matchType}`}>
+                      {matchLabel(image)}
+                    </span>
+                    {image.isCover && (
+                      <span className="gallery-cover-badge">
+                        <Star size={12} fill="currentColor" />
+                        الغلاف
+                      </span>
+                    )}
+                  </button>
+                  {image.caption && <figcaption>{image.caption}</figcaption>}
+                </figure>
+              ))}
+            </div>
+          )}
+          {galleryImages.length > 0 && (
+            <p className="gallery-license-note">
+              الصور من ويكيميديا كومنز أو من صاحب النشاط، مع حفظ الترخيص والنسبة.
+            </p>
+          )}
         </section>
-      )}
+      ) : null}
 
       {business.description && (
         <section className="info-card">
@@ -367,6 +535,42 @@ export function BusinessPage() {
           )}
         </div>
       </section>
+
+      {hasCoordinates && (
+        <section className="info-card map-card">
+          <div className="gallery-head">
+            <div>
+              <h2>الموقع على الخريطة</h2>
+              <p>{business.address || business.city || 'موقع النشاط'}</p>
+            </div>
+            <span className="map-pin-badge" aria-hidden="true">
+              <MapPin size={18} />
+            </span>
+          </div>
+          <MapPreview
+            name={business.name}
+            latitude={business.latitude as number}
+            longitude={business.longitude as number}
+            address={business.address}
+          />
+        </section>
+      )}
+
+      {followedActivity.length > 0 && (
+        <section className="info-card followed-activity">
+          <div className="gallery-head">
+            <div>
+              <h2>أشخاص تتابعهم هنا</h2>
+              <p>تفاعلوا مع هذا المكان من قائمة متابعتك</p>
+            </div>
+          </div>
+          <div className="activity-list">
+            {followedActivity.map((activity) => (
+              <ActivityCard key={activity.id} activity={activity} compact />
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="reviews-section">
         <div className="section-header">
@@ -485,6 +689,123 @@ export function BusinessPage() {
           العودة إلى مزاج
         </Link>
       </div>
+
+      {activeImage && (
+        <div
+          className="lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label="عرض الصور"
+          onClick={() => setLightboxIndex(null)}
+        >
+          <div className="lightbox-panel" onClick={(event) => event.stopPropagation()}>
+            <div className="lightbox-top">
+              <span className="lightbox-counter">
+                {(lightboxIndex ?? 0) + 1} / {galleryImages.length}
+              </span>
+              <button
+                type="button"
+                className="icon-button lightbox-close"
+                onClick={() => setLightboxIndex(null)}
+                aria-label="إغلاق"
+              >
+                <X size={22} />
+              </button>
+            </div>
+
+            <div className="lightbox-image-wrap">
+              {galleryImages.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    className="lightbox-nav lightbox-prev"
+                    onClick={() =>
+                      setLightboxIndex(
+                        ((lightboxIndex ?? 0) - 1 + galleryImages.length) % galleryImages.length,
+                      )
+                    }
+                    aria-label="الصورة السابقة"
+                  >
+                    <ChevronRight size={26} />
+                  </button>
+                  <button
+                    type="button"
+                    className="lightbox-nav lightbox-next"
+                    onClick={() =>
+                      setLightboxIndex(((lightboxIndex ?? 0) + 1) % galleryImages.length)
+                    }
+                    aria-label="الصورة التالية"
+                  >
+                    <ChevronLeft size={26} />
+                  </button>
+                </>
+              )}
+              <img
+                src={safeImageUrl(activeImage.url) ?? undefined}
+                alt={activeImage.caption ?? business.name}
+                referrerPolicy="no-referrer"
+              />
+            </div>
+
+            <div className="lightbox-info">
+              <div className="lightbox-title">
+                <strong>{activeImage.caption ?? business.name}</strong>
+                <span className={`gallery-match match-${activeImage.matchType}`}>
+                  {matchLabel(activeImage)}
+                </span>
+              </div>
+              {activeImage.attribution && (
+                <p className="lightbox-attribution">
+                  {activeImage.attribution}
+                  {activeImage.sourceUrl && (
+                    <>
+                      {' · '}
+                      <a
+                        href={activeImage.sourceUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          openExternalLink(activeImage.sourceUrl!);
+                        }}
+                      >
+                        صفحة المصدر
+                      </a>
+                    </>
+                  )}
+                </p>
+              )}
+              {activeImage.license && (
+                <span className="license-chip">{activeImage.license}</span>
+              )}
+              {isOwner && (
+                <div className="lightbox-actions">
+                  {!activeImage.isCover && (
+                    <button
+                      type="button"
+                      className="btn btn-soft btn-sm"
+                      onClick={() => void makeCover(activeImage)}
+                      disabled={setCover.isPending}
+                    >
+                      <Star size={15} />
+                      اجعلها الغلاف
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-danger-ghost btn-sm"
+                    onClick={() => void removePhoto(activeImage)}
+                    disabled={deleteImage.isPending}
+                  >
+                    <Trash2 size={15} />
+                    حذف الصورة
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

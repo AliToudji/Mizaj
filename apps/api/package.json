@@ -10,6 +10,7 @@
     "start": "node dist/src/index.js",
     "migrate": "node dist/scripts/migrate.js",
     "seed": "node dist/scripts/seed.js",
+    "images:fetch": "tsx scripts/fetch-commons-images.ts",
     "test": "node --test dist/tests/*.test.js",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },

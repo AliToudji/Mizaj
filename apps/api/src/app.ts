@@ -8,7 +8,9 @@ import { createPool } from './db.js';
 import { isApiError } from './errors.js';
 import { authRoutes } from './routes/auth.js';
 import { businessRoutes } from './routes/businesses.js';
+import { geoRoutes } from './routes/geo.js';
 import { homeRoutes } from './routes/home.js';
+import { mediaRoutes } from './routes/media.js';
 import { userRoutes } from './routes/users.js';
 import './types.js';
 
@@ -151,6 +153,8 @@ export async function buildApp(config: AppConfig) {
   await app.register(userRoutes);
   await app.register(homeRoutes);
   await app.register(businessRoutes);
+  await app.register(mediaRoutes);
+  await app.register(geoRoutes);
 
   app.addHook('onClose', async () => {
     await db.end();

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
+import { FollowButton } from '../components/FollowButton';
 import { PageHeading } from '../components/PageHeading';
 import { SearchInput } from '../components/SearchInput';
 import { SkeletonList } from '../components/SkeletonList';
@@ -58,24 +59,30 @@ export function PeoplePage() {
           </div>
           <div className="people-list">
             {data.items.map((person) => (
-              <Link key={person.id} to={`/people/${person.id}`} className="person-card">
-                <Avatar name={fullName(person)} photoUrl={person.photoUrl} size={54} />
-                <div className="person-card-body">
-                  <div className="person-card-name">
-                    {fullName(person)}
-                    {person.isPremium && <span className="premium-dot" aria-label="عضو مميز" />}
+              <article key={person.id} className="person-card">
+                <Link to={`/people/${person.id}`} className="person-card-main">
+                  <Avatar name={fullName(person)} photoUrl={person.photoUrl} size={54} />
+                  <div className="person-card-body">
+                    <div className="person-card-name">
+                      {fullName(person)}
+                      {person.isPremium && <span className="premium-dot" aria-label="عضو مميز" />}
+                      {person.isFollowing && <span className="following-chip">تتابعه</span>}
+                    </div>
+                    <div className="person-card-meta">
+                      {person.username ? `@${person.username}` : 'عضو مزاج'}
+                    </div>
+                    <div className="person-card-sub">
+                      <span>{pluralReviews(person.reviewsCount ?? 0)}</span>
+                      <span className="dot" aria-hidden="true">·</span>
+                      <span>{formatNumber(person.followersCount ?? 0)} متابع</span>
+                      <span className="dot" aria-hidden="true">·</span>
+                      <span>عضو منذ {formatDate(person.createdAt)}</span>
+                    </div>
                   </div>
-                  <div className="person-card-meta">
-                    {person.username ? `@${person.username}` : 'عضو مزاج'}
-                  </div>
-                  <div className="person-card-sub">
-                    <span>{pluralReviews(person.reviewsCount ?? 0)}</span>
-                    <span className="dot" aria-hidden="true">·</span>
-                    <span>عضو منذ {formatDate(person.createdAt)}</span>
-                  </div>
-                </div>
-                <ChevronLeft size={18} className="card-chevron" aria-hidden="true" />
-              </Link>
+                  <ChevronLeft size={18} className="card-chevron" aria-hidden="true" />
+                </Link>
+                <FollowButton user={person} />
+              </article>
             ))}
           </div>
           {data.items.length < data.total && (

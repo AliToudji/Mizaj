@@ -1,6 +1,7 @@
 import type { Database } from '../db.js';
 import { mapPublicUser, mapUser } from '../mappers.js';
 import type { TelegramUser } from '../types.js';
+import { getPersonActivities } from './social.js';
 
 export async function upsertTelegramUser(db: Database, telegramUser: TelegramUser) {
   const result = await db.query(
@@ -36,7 +37,9 @@ export async function getUserById(db: Database, userId: string) {
     `select u.*,
        (select count(*)::int from reviews r where r.user_id = u.id and r.status = 'published') as reviews_count,
        (select count(*)::int from favorites f where f.user_id = u.id) as favorites_count,
-       (select count(*)::int from businesses b where b.owner_id = u.id and b.status = 'published') as businesses_count
+       (select count(*)::int from businesses b where b.owner_id = u.id and b.status = 'published') as businesses_count,
+       (select count(*)::int from follows f where f.following_id = u.id) as followers_count,
+       (select count(*)::int from follows f where f.follower_id = u.id) as following_count
      from users u
      where u.id = $1`,
     [userId],
@@ -47,24 +50,36 @@ export async function getUserById(db: Database, userId: string) {
 export async function listPeople(
   db: Database,
   options: { q?: string; limit: number; offset: number },
+  viewerId?: string | null,
 ) {
   const q = options.q?.trim() ?? '';
   const result = await db.query(
     `select u.id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium,
             u.role, u.created_at,
-            count(r.id)::int as reviews_count
+            (select count(*)::int from reviews r
+             where r.user_id = u.id and r.status = 'published') as reviews_count,
+            (select count(*)::int from follows f
+             where f.following_id = u.id) as followers_count,
+            (select count(*)::int from follows f
+             where f.follower_id = u.id) as following_count,
+            exists(
+              select 1 from follows f
+              where f.follower_id = $1::uuid and f.following_id = u.id
+            ) as is_following,
+            exists(
+              select 1 from follows f
+              where f.follower_id = u.id and f.following_id = $1::uuid
+            ) as follows_you
      from users u
-     left join reviews r on r.user_id = u.id and r.status = 'published'
      where (
-       $1::text = '' or
-       u.first_name ilike '%' || $1 || '%' or
-       coalesce(u.last_name, '') ilike '%' || $1 || '%' or
-       coalesce(u.username, '') ilike '%' || $1 || '%'
+       $2::text = '' or
+       u.first_name ilike '%' || $2 || '%' or
+       coalesce(u.last_name, '') ilike '%' || $2 || '%' or
+       coalesce(u.username, '') ilike '%' || $2 || '%'
      )
-     group by u.id
-     order by u.created_at desc
-     limit $2 offset $3`,
-    [q, options.limit, options.offset],
+     order by followers_count desc, u.created_at desc
+     limit $3 offset $4`,
+    [viewerId ?? null, q, options.limit, options.offset],
   );
 
   const countResult = await db.query(
@@ -85,14 +100,31 @@ export async function listPeople(
   };
 }
 
-export async function getPerson(db: Database, userId: string) {
+export async function getPerson(
+  db: Database,
+  userId: string,
+  viewerId?: string | null,
+) {
   const userResult = await db.query(
     `select u.id, u.first_name, u.last_name, u.username, u.photo_url, u.is_premium,
             u.role, u.created_at,
-            (select count(*)::int from reviews r where r.user_id = u.id and r.status = 'published') as reviews_count
+            (select count(*)::int from reviews r
+             where r.user_id = u.id and r.status = 'published') as reviews_count,
+            (select count(*)::int from follows f
+             where f.following_id = u.id) as followers_count,
+            (select count(*)::int from follows f
+             where f.follower_id = u.id) as following_count,
+            exists(
+              select 1 from follows f
+              where f.follower_id = $2::uuid and f.following_id = u.id
+            ) as is_following,
+            exists(
+              select 1 from follows f
+              where f.follower_id = u.id and f.following_id = $2::uuid
+            ) as follows_you
      from users u
      where u.id = $1`,
-    [userId],
+    [userId, viewerId ?? null],
   );
 
   const row = userResult.rows[0];
@@ -111,6 +143,8 @@ export async function getPerson(db: Database, userId: string) {
     [userId],
   );
 
+  const activities = await getPersonActivities(db, userId, 30);
+
   return {
     user: mapPublicUser(row),
     reviews: reviewsResult.rows.map((review) => ({
@@ -125,6 +159,7 @@ export async function getPerson(db: Database, userId: string) {
         kind: review.business_kind,
       },
     })),
+    activities,
   };
 }
 

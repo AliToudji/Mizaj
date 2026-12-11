@@ -137,8 +137,13 @@ node dist/scripts/migrate.js
 ```bash
 cd /opt/mizaj/api
 node dist/scripts/fetch-commons-images.js --dry-run
+node dist/scripts/fetch-commons-images.js --name="مسجد عبد القادر الجيلاني" --dry-run
 node dist/scripts/fetch-commons-images.js --limit=200 --max-per-business=3
 ```
+
+- السكربت يجمع نتائج GeoSearch مع بحث الاسم/المدينة؛ البحث النصي ضروري لأن كثيرًا من
+  صور Commons لا تحمل قالب موقع جغرافي. استخدم `--name` لاختبار نشاط واحد قبل التشغيل الشامل.
+- التغطية في الجنوب الجزائري محدودة؛ النشاط الذي لا توجد له صورة مطابقة يبقى بلا صورة.
 - المستورد idempotent ويعتمد `(source, source_id)`، ويمكن تشغيله أكثر من مرة بأمان:
 
 ```bash

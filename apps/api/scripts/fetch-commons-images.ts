@@ -6,16 +6,18 @@ import pg from 'pg';
  *
  * Strategy per business:
  *  1. Ask Commons for files geolocated within `--radius` of the business.
- *  2. If nothing usable is found, fall back to a file search on the name + city.
+ *  2. Also search file titles/descriptions by the business name + city, because
+ *     many relevant photos are not indexed by GeoSearch.
  *  3. Score candidates by name match, category vocabulary, distance, and quality.
  *  4. Store up to `--max-per-business` photos with license, author, file page URL,
- *     and a transparent `match_type` (`exact` / `nearby` / `category`).
+ *     and a transparent `match_type` (`exact` / `nearby` / `category` / `upload`).
  *
  * The script is idempotent: images are keyed by (business_id, url), existing
  * cover flags are never replaced, and no row is deleted.
  *
  * Usage:
  *   npm run images:fetch -- --dry-run --limit=20
+ *   npm run images:fetch -- --name="مسجد عبد القادر الجيلاني" --dry-run
  *   npm run images:fetch -- --city=أدرار --max-per-business=3
  *   npm run images:fetch -- --all --limit=500
  */
@@ -52,6 +54,7 @@ interface CommonsCandidate {
 interface ScoredCandidate extends CommonsCandidate {
   score: number;
   nameMatched: boolean;
+  exactName: boolean;
   topicMatched: boolean;
 }
 
@@ -259,6 +262,44 @@ function searchableText(candidate: CommonsCandidate): string {
   return `${candidate.title} ${candidate.description} ${candidate.categories}`.toLowerCase();
 }
 
+/** Lowercase, strip accents/diacritics, and unify Arabic letter variants. */
+function normalizeNameText(value: string): string {
+  return value
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
+    .toLowerCase()
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+const GENERIC_NAME_WORDS = new Set([
+  'hotel', 'restaurant', 'cafe', 'coffee', 'shop', 'store', 'market',
+  'supermarket', 'pharmacy', 'hospital', 'clinic', 'school', 'bank',
+  'station', 'center', 'centre', 'company', 'group', 'service', 'services',
+  'resort', 'spa', 'hostel', 'lodge', 'camp', 'camping', 'guesthouse',
+  'apartment', 'apartments', 'residence', 'suites', 'maison',
+  'مسجد', 'مطعم', 'فندق', 'مقهي', 'مقهى', 'كافيه', 'صيدليه', 'مستشفي',
+  'عياده', 'مدرسه', 'بنك', 'محطه', 'سوق', 'شركه', 'مؤسسه', 'مركز', 'محل',
+]);
+
+/**
+ * True only when the file title carries the business's distinctive name.
+ * Description/category mentions are useful for ranking, but not proof that
+ * the photo depicts this exact place.
+ */
+function exactNameMatch(businessName: string, candidateTitle: string): boolean {
+  const name = normalizeNameText(businessName)
+    .split(' ')
+    .filter((token) => token.length >= 3 && !GENERIC_NAME_WORDS.has(token))
+    .join(' ');
+  if (name.replace(/\s/g, '').length < 4) return false;
+  return normalizeNameText(candidateTitle).includes(name);
+}
+
 function latinNameTokens(name: string): string[] {
   return (name.match(/[a-z][a-z0-9'&.-]{2,}/gi) ?? [])
     .map((token) => token.toLowerCase())
@@ -280,21 +321,27 @@ function scoreCandidate(
   usageCount: number,
 ): ScoredCandidate {
   const haystack = searchableText(candidate);
+  const titleText = normalizeNameText(candidate.title);
+  const exactName = exactNameMatch(business.name, candidate.title);
   let score = 0;
   let nameMatched = false;
   let topicMatched = false;
 
   for (const token of latinNameTokens(business.name)) {
-    if (haystack.includes(token)) {
+    if (titleText.includes(normalizeNameText(token))) {
       score += 9;
       nameMatched = true;
+    } else if (haystack.includes(token)) {
+      score += 4;
     }
   }
 
   for (const token of arabicNameTokens(business.name)) {
-    if (haystack.includes(token)) {
+    if (titleText.includes(normalizeNameText(token))) {
       score += 5;
       nameMatched = true;
+    } else if (haystack.includes(token)) {
+      score += 2;
     }
   }
 
@@ -331,7 +378,7 @@ function scoreCandidate(
   if (candidate.width >= 2400) score += 1;
   score -= usageCount * 4;
 
-  return { ...candidate, score, nameMatched, topicMatched };
+  return { ...candidate, score, nameMatched, exactName, topicMatched };
 }
 
 async function fetchJson(url: string, attempts = 3): Promise<CommonsResponse> {
@@ -404,7 +451,7 @@ async function nameSearch(business: BusinessRow): Promise<CommonsPage[]> {
       generator: 'search',
       gsrsearch: `${query} filetype:bitmap`,
       gsrnamespace: '6',
-      gsrlimit: '12',
+      gsrlimit: '20',
     }),
   );
   return payload.query?.pages ?? [];
@@ -424,13 +471,25 @@ async function pickImages(
     candidates.push(scoreCandidate(business, candidate, usage.get(candidate.url) ?? 0));
   }
 
-  if (candidates.filter((candidate) => candidate.score >= options.minScore).length === 0) {
-    const searched = await nameSearch(business);
-    for (const page of searched) {
-      const candidate = candidateFromPage(page, business);
-      if (!candidate) continue;
-      candidates.push(scoreCandidate(business, candidate, usage.get(candidate.url) ?? 0));
+  // GeoSearch only returns files indexed with a location template. Many
+  // Commons photos carry EXIF coordinates (or none at all) and are only
+  // reachable through text search, so always merge both result sets.
+  const searched = await nameSearch(business);
+  for (const page of searched) {
+    const candidate = candidateFromPage(page, business);
+    if (!candidate) continue;
+    // A global title search can surface the same name hundreds of kilometres
+    // away (routes, other cities). Keep only local or uncatalogued photos
+    // whose title actually names the business.
+    if (
+      candidate.distanceMeters !== null &&
+      candidate.distanceMeters > options.radius
+    ) {
+      continue;
     }
+    const scored = scoreCandidate(business, candidate, usage.get(candidate.url) ?? 0);
+    if (scored.distanceMeters === null && !scored.nameMatched) continue;
+    candidates.push(scored);
   }
 
   const existingSlots = Math.max(0, options.maxPerBusiness - business.image_count);
@@ -447,7 +506,9 @@ async function pickImages(
 }
 
 function matchTypeFor(candidate: ScoredCandidate): 'exact' | 'nearby' | 'category' {
-  if (candidate.nameMatched) return 'exact';
+  const closeEnoughForExact =
+    candidate.distanceMeters === null || candidate.distanceMeters <= 2500;
+  if (candidate.exactName && closeEnoughForExact) return 'exact';
   if (candidate.distanceMeters !== null && candidate.distanceMeters <= 2500) return 'nearby';
   return 'category';
 }
@@ -469,6 +530,7 @@ async function loadBusinesses(
   options: {
     limit: number;
     city: string | null;
+    name: string | null;
     all: boolean;
     maxPerBusiness: number;
   },
@@ -483,13 +545,14 @@ async function loadBusinesses(
        and b.latitude is not null
        and b.longitude is not null
        and ($1::text is null or b.city = $1)
+       and ($5::text is null or b.name ilike '%' || $5 || '%')
        and ($2::boolean or not exists (
          select 1 from business_images bi where bi.business_id = b.id
        ))
        and (select count(*) from business_images bi where bi.business_id = b.id) < $3
      order by image_count asc, b.created_at desc
      limit $4`,
-    [options.city, options.all, options.maxPerBusiness, options.limit],
+    [options.city, options.all, options.maxPerBusiness, options.limit, options.name],
   );
   return result.rows as BusinessRow[];
 }
@@ -535,13 +598,16 @@ async function main(): Promise<void> {
   const maxPerBusiness = argNumber('max-per-business', 3);
   const minScore = argNumber('min-score', 6);
   const city = argValue('city') ?? null;
+  const name = argValue('name') ?? null;
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
-  const businesses = await loadBusinesses(pool, { limit, city, all, maxPerBusiness });
+  const businesses = await loadBusinesses(pool, { limit, city, name, all, maxPerBusiness });
 
   console.log('Wikimedia Commons enrichment');
   console.log(`  mode: ${dryRun ? 'dry-run' : 'write'}`);
   console.log(`  businesses: ${businesses.length}`);
+  if (city) console.log(`  city filter: ${city}`);
+  if (name) console.log(`  name filter: ${name}`);
   console.log(`  radius: ${radius}m, max/business: ${maxPerBusiness}, min score: ${minScore}`);
 
   const usage = new Map<string, number>();

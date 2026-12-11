@@ -2968,7 +2968,7 @@ ol {
 
 .toast-stack {
   position: fixed;
-  z-index: 120;
+  z-index: 4000;
   top: calc(12px + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);

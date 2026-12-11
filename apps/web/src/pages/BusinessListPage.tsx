@@ -1,5 +1,5 @@
 import { Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BusinessCard } from '../components/BusinessCard';
 import { Chips } from '../components/Chips';
@@ -28,19 +28,25 @@ export function BusinessListPage({ kind, title, subtitle }: BusinessListPageProp
   const Icon = KIND_META[kind].icon;
   const { data: meta } = useMeta();
 
-  const categoryOptions: Array<{ value: string; label: string; count?: number }> = meta
-    ? (meta.kindCategories ?? [])
-        .filter((item) => item.kind === kind)
-        .map((item) => ({ value: item.category, label: item.category, count: item.count }))
-    : categoriesForKind(kind).map((item) => ({ value: item, label: item }));
+  const { categoryOptions, cityOptions, kindTotal } = useMemo(() => {
+    const categories: Array<{ value: string; label: string; count?: number }> = meta
+      ? (meta.kindCategories ?? [])
+          .filter((item) => item.kind === kind)
+          .map((item) => ({ value: item.category, label: item.category, count: item.count }))
+      : categoriesForKind(kind).map((item) => ({ value: item, label: item }));
 
-  const cityOptions: Array<{ value: string; label: string; count?: number }> = meta
-    ? (meta.kindCities ?? [])
-        .filter((item) => item.kind === kind)
-        .map((item) => ({ value: item.city, label: item.city, count: item.count }))
-    : CITIES.map((item) => ({ value: item, label: item }));
+    const cities: Array<{ value: string; label: string; count?: number }> = meta
+      ? (meta.kindCities ?? [])
+          .filter((item) => item.kind === kind)
+          .map((item) => ({ value: item.city, label: item.city, count: item.count }))
+      : CITIES.map((item) => ({ value: item, label: item }));
 
-  const kindTotal = meta?.kindStats?.find((item) => item.kind === kind)?.count;
+    return {
+      categoryOptions: categories,
+      cityOptions: cities,
+      kindTotal: meta?.kindStats?.find((item) => item.kind === kind)?.count,
+    };
+  }, [meta, kind]);
 
   useEffect(() => {
     if (category !== 'all' && !categoryOptions.some((item) => item.value === category)) {

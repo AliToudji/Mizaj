@@ -179,6 +179,29 @@ TEXTS: dict[str, dict[str, str]] = {
         "catalog_kind_service": "خدمة",
         "catalog_error": "تعذّر تحميل الكتالوج. حاول لاحقًا.",
         "catalog_disabled": "الكتالوج غير متاح حاليًا.",
+        "catalog_near": "📍 الأماكن القريبة",
+        "catalog_near_title": "📍 <b>الأماكن القريبة</b> ({total})",
+        "catalog_near_item": "• <b>{name}</b> — {distance} · ⭐ {rating} ({count})",
+        "catalog_near_prompt": (
+            "📍 <b>الأماكن القريبة</b>\n\n"
+            "اضغط زر «مشاركة موقعي» أدناه ليصلني موقعك، "
+            "وسأعرض لك أقرب النشاطات في أدرار."
+        ),
+        "catalog_near_share": "📍 مشاركة موقعي",
+        "catalog_near_cancel": "✖️ إلغاء",
+        "catalog_near_received": "📍 تم استلام موقعك.",
+        "catalog_near_cancelled": "✖️ أُلغي البحث بالموقع. اختر من الأزرار أدناه.",
+        "catalog_near_refresh": "🔁 تحديث الموقع",
+        "catalog_near_empty": "لا توجد أماكن منشورة ضمن {radius} من موقعك.",
+        "catalog_near_page": "صفحة {page} من {pages}",
+        "catalog_near_permission": (
+            "⚠️ تعذّر قراءة موقعك.\n\n"
+            "تأكد من السماح للبوت بالوصول إلى الموقع، أو أعد المحاولة."
+        ),
+        "catalog_near_disabled": "خدمة المواقع غير متاحة حاليًا.",
+        "catalog_distance_m": "{value} م",
+        "catalog_distance_km": "{value} كم",
+        "catalog_map": "🗺️ اعرض على الخريطة",
         "work_status_draft": "مسودة",
         "work_status_published": "منشور",
         "work_status_archived": "مؤرشف",
@@ -334,6 +357,29 @@ TEXTS: dict[str, dict[str, str]] = {
         "catalog_kind_service": "Service",
         "catalog_error": "Could not load the directory. Please try later.",
         "catalog_disabled": "The directory is not available right now.",
+        "catalog_near": "📍 Nearby places",
+        "catalog_near_title": "📍 <b>Nearby places</b> ({total})",
+        "catalog_near_item": "• <b>{name}</b> — {distance} · ⭐ {rating} ({count})",
+        "catalog_near_prompt": (
+            "📍 <b>Nearby places</b>\n\n"
+            "Tap “Share my location” below and I will show you "
+            "the closest businesses in Adrar."
+        ),
+        "catalog_near_share": "📍 Share my location",
+        "catalog_near_cancel": "✖️ Cancel",
+        "catalog_near_received": "📍 Location received.",
+        "catalog_near_cancelled": "✖️ Location search cancelled. Pick an option below.",
+        "catalog_near_refresh": "🔁 Update location",
+        "catalog_near_empty": "No published places within {radius} of your location.",
+        "catalog_near_page": "Page {page} of {pages}",
+        "catalog_near_permission": (
+            "⚠️ Could not read your location.\n\n"
+            "Make sure the bot is allowed to access your location, then try again."
+        ),
+        "catalog_near_disabled": "Location search is not available right now.",
+        "catalog_distance_m": "{value} m",
+        "catalog_distance_km": "{value} km",
+        "catalog_map": "🗺️ Show on the map",
         "work_status_draft": "Draft",
         "work_status_published": "Published",
         "work_status_archived": "Archived",

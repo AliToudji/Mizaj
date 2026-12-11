@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { ApiError } from '../errors.js';
@@ -9,7 +10,9 @@ import {
   getMyBusinesses,
   hideBusiness,
   hideReview,
+  listBusinessReviews,
   listBusinesses,
+  listNearbyBusinesses,
   listPendingBusinesses,
   rejectBusiness,
   toggleFavorite,
@@ -48,18 +51,81 @@ const contactsSchema = z
     message: 'أضف وسيلة تواصل واحدة على الأقل.',
   });
 
-const businessBody = z.object({
-  kind: kindSchema,
-  name: z.string().trim().min(2).max(80),
-  category: z.string().trim().min(2).max(40),
-  description: z.string().trim().max(2000).optional().nullable(),
-  city: z.string().trim().min(2).max(40),
-  address: z.string().trim().max(200).optional().nullable(),
-  contacts: contactsSchema,
-  openingHours: z.string().trim().max(200).optional().nullable(),
+const latitudeSchema = z
+  .number({ invalid_type_error: 'خط العرض غير صالح.' })
+  .finite({ message: 'خط العرض غير صالح.' })
+  .min(-90, { message: 'خط العرض يجب أن يكون بين -90 و90.' })
+  .max(90, { message: 'خط العرض يجب أن يكون بين -90 و90.' });
+
+const longitudeSchema = z
+  .number({ invalid_type_error: 'خط الطول غير صالح.' })
+  .finite({ message: 'خط الطول غير صالح.' })
+  .min(-180, { message: 'خط الطول يجب أن يكون بين -180 و180.' })
+  .max(180, { message: 'خط الطول يجب أن يكون بين -180 و180.' });
+
+const coordinatesMessage = 'أضف خط العرض وخط الطول معًا أو اتركهما بدون قيمة.';
+
+/** Latitude and longitude must always travel together. */
+function hasPairedCoordinates(value: {
+  latitude?: number | null;
+  longitude?: number | null;
+}): boolean {
+  const hasLatitude = value.latitude !== null && value.latitude !== undefined;
+  const hasLongitude = value.longitude !== null && value.longitude !== undefined;
+  return hasLatitude === hasLongitude;
+}
+
+const businessBody = z
+  .object({
+    kind: kindSchema,
+    name: z.string().trim().min(2).max(80),
+    category: z.string().trim().min(2).max(40),
+    description: z.string().trim().max(2000).optional().nullable(),
+    city: z.string().trim().min(2).max(40),
+    address: z.string().trim().max(200).optional().nullable(),
+    contacts: contactsSchema,
+    openingHours: z.string().trim().max(200).optional().nullable(),
+    latitude: latitudeSchema.optional().nullable(),
+    longitude: longitudeSchema.optional().nullable(),
+  })
+  .refine(hasPairedCoordinates, { message: coordinatesMessage, path: ['latitude'] });
+
+const businessPatch = z
+  .object({
+    kind: kindSchema.optional(),
+    name: z.string().trim().min(2).max(80).optional(),
+    category: z.string().trim().min(2).max(40).optional(),
+    description: z.string().trim().max(2000).optional().nullable(),
+    city: z.string().trim().min(2).max(40).optional(),
+    address: z.string().trim().max(200).optional().nullable(),
+    contacts: contactsSchema.optional(),
+    openingHours: z.string().trim().max(200).optional().nullable(),
+    latitude: latitudeSchema.optional().nullable(),
+    longitude: longitudeSchema.optional().nullable(),
+  })
+  .refine(hasPairedCoordinates, { message: coordinatesMessage, path: ['latitude'] });
+
+const nearbyQuery = z.object({
+  lat: z.coerce
+    .number({ required_error: 'خط العرض مطلوب.', invalid_type_error: 'خط العرض غير صالح.' })
+    .finite({ message: 'خط العرض غير صالح.' })
+    .min(-90, { message: 'خط العرض يجب أن يكون بين -90 و90.' })
+    .max(90, { message: 'خط العرض يجب أن يكون بين -90 و90.' }),
+  lng: z.coerce
+    .number({ required_error: 'خط الطول مطلوب.', invalid_type_error: 'خط الطول غير صالح.' })
+    .finite({ message: 'خط الطول غير صالح.' })
+    .min(-180, { message: 'خط الطول يجب أن يكون بين -180 و180.' })
+    .max(180, { message: 'خط الطول يجب أن يكون بين -180 و180.' }),
+  radius: z.coerce.number().int().min(100).max(50_000).default(5_000),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  kind: kindSchema.optional(),
+  category: z.string().trim().max(60).optional(),
 });
 
-const businessPatch = businessBody.partial();
+const reviewsQuery = z.object({
+  page: z.coerce.number().int().min(1).max(100).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
 
 const reviewBody = z.object({
   rating: z.coerce.number().int().min(1).max(5),
@@ -75,6 +141,21 @@ async function requireAdmin(app: FastifyInstance, request: FastifyRequest) {
   if (role !== 'admin') {
     throw new ApiError(403, 'forbidden', 'هذه العملية للمشرفين فقط.');
   }
+}
+
+/**
+ * Stable, non-reversible view identity: the user id when signed in, otherwise
+ * a truncated sha256 of IP + user agent. Raw IPs are never stored.
+ */
+function viewerKeyFor(request: FastifyRequest): string | null {
+  if (request.auth?.userId) return `user:${request.auth.userId}`;
+
+  const ip = request.ip ?? '';
+  const userAgent = request.headers['user-agent'] ?? '';
+  if (!ip && !userAgent) return null;
+
+  const digest = createHash('sha256').update(`${ip}|${userAgent}`).digest('hex');
+  return `anon:${digest.slice(0, 32)}`;
 }
 
 export async function businessRoutes(app: FastifyInstance): Promise<void> {
@@ -105,6 +186,31 @@ export async function businessRoutes(app: FastifyInstance): Promise<void> {
     });
   });
 
+  app.get('/api/businesses/nearby', { preHandler: app.optionalAuth }, async (request, reply) => {
+    const query = nearbyQuery.parse(request.query);
+    const items = await listNearbyBusinesses(
+      app.db,
+      {
+        lat: query.lat,
+        lng: query.lng,
+        radiusMeters: query.radius,
+        limit: query.limit,
+        kind: query.kind ?? null,
+        category: query.category ?? null,
+      },
+      request.auth?.userId ?? null,
+    );
+
+    return reply.send({
+      ok: true,
+      data: {
+        center: { latitude: query.lat, longitude: query.lng },
+        radiusMeters: query.radius,
+        items,
+      },
+    });
+  });
+
   app.get('/api/businesses/mine', { preHandler: app.authenticate }, async (request, reply) => {
     const items = await getMyBusinesses(app.db, request.auth!.userId);
     return reply.send({ ok: true, data: { items } });
@@ -112,8 +218,20 @@ export async function businessRoutes(app: FastifyInstance): Promise<void> {
 
   app.get('/api/businesses/:id', { preHandler: app.optionalAuth }, async (request, reply) => {
     const params = idParams.parse(request.params);
-    const result = await getBusiness(app.db, params.id, request.auth?.userId ?? null);
+    const result = await getBusiness(
+      app.db,
+      params.id,
+      request.auth?.userId ?? null,
+      viewerKeyFor(request),
+    );
     return reply.send({ ok: true, data: result });
+  });
+
+  app.get('/api/businesses/:id/reviews', { preHandler: app.optionalAuth }, async (request, reply) => {
+    const params = idParams.parse(request.params);
+    const query = reviewsQuery.parse(request.query);
+    const data = await listBusinessReviews(app.db, params.id, query.page, query.limit);
+    return reply.send({ ok: true, data });
   });
 
   app.get('/api/favorites', { preHandler: app.authenticate }, async (request, reply) => {

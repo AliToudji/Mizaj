@@ -6,7 +6,7 @@ import logging
 import traceback
 from typing import Any
 
-from telegram import LinkPreviewOptions, Message, Update
+from telegram import LinkPreviewOptions, Message, ReplyKeyboardRemove, Update
 from telegram.constants import ChatType
 from telegram.error import BadRequest, TelegramError
 from telegram.ext import ContextTypes
@@ -22,6 +22,7 @@ from .formatting import (
     truncate,
     username_text,
 )
+from .geo import format_distance, valid_coordinates
 from .i18n import t
 from .keyboards import (
     ACTIVE_ONLY_CALLBACKS,
@@ -31,6 +32,7 @@ from .keyboards import (
     CALLBACK_CATALOG_CATS,
     CALLBACK_CATALOG_CITIES,
     CALLBACK_CATALOG_FAVS,
+    CALLBACK_CATALOG_NEAR,
     CALLBACK_CATALOG_NEW,
     CALLBACK_CATALOG_SEARCH,
     CALLBACK_CATALOG_TOP,
@@ -51,8 +53,12 @@ from .keyboards import (
     catalog_list,
     catalog_menu,
     catalog_nav_back,
+    catalog_nearby,
     catalog_reviews,
+    is_nearby_callback,
     main_menu,
+    nearby_cancel_texts,
+    nearby_request_keyboard,
     stats_menu,
 )
 from .models import (
@@ -327,6 +333,90 @@ async def _safe_edit(
 
 
 CATALOG_PAGE_SIZE = 6
+NEARBY_RADIUS_M = 5000
+
+
+def _state_geo(state: dict[str, Any]) -> dict[str, float] | None:
+    """Read validated coordinates carried inside a catalog state dict."""
+
+    latitude = state.get("latitude")
+    longitude = state.get("longitude")
+    if not valid_coordinates(latitude, longitude):
+        return None
+    return {"latitude": float(latitude), "longitude": float(longitude)}
+
+
+def _stored_geo(context: ContextTypes.DEFAULT_TYPE) -> dict[str, float] | None:
+    """The last location the user shared, kept for pagination."""
+
+    geo = context.user_data.get("catalog_geo")
+    if not isinstance(geo, dict):
+        return None
+    return _state_geo(geo)
+
+
+def _store_geo(
+    context: ContextTypes.DEFAULT_TYPE,
+    latitude: float,
+    longitude: float,
+) -> dict[str, float]:
+    geo = {"latitude": float(latitude), "longitude": float(longitude)}
+    context.user_data["catalog_geo"] = geo
+    return geo
+
+
+def _nearby_state(
+    page: int,
+    geo: dict[str, float],
+) -> dict[str, Any]:
+    return {
+        "mode": "near",
+        "page": max(1, page),
+        "latitude": geo["latitude"],
+        "longitude": geo["longitude"],
+    }
+
+
+def _catalog_nearby_text(
+    items: list[Any],
+    total: int,
+    page: int,
+    pages: int,
+    lang: str,
+) -> str:
+    lines = [t(lang, "catalog_near_title", total=total)]
+    if not items:
+        lines.extend(
+            [
+                "",
+                t(
+                    lang,
+                    "catalog_near_empty",
+                    radius=format_distance(NEARBY_RADIUS_M, lang),
+                ),
+            ]
+        )
+        return "\n".join(lines)
+
+    lines.append("")
+    for business in items:
+        rating = f"{business.rating:.1f}" if business.rating else "—"
+        lines.append(
+            t(
+                lang,
+                "catalog_near_item",
+                name=escape(truncate(business.name, 60)),
+                distance=format_distance(business.distance_m, lang),
+                rating=rating,
+                count=business.review_count,
+            )
+        )
+        place = business.address or business.city
+        if place:
+            lines.append("  " + escape(truncate(place, 70)))
+    if pages > 1:
+        lines.extend(["", t(lang, "catalog_near_page", page=page, pages=pages)])
+    return "\n".join(lines)
 
 
 async def _catalog_user_id(
@@ -459,19 +549,20 @@ def _catalog_reviews_text(business: Any, reviews: list[Any], lang: str) -> str:
     return "\n".join(lines)
 
 
-async def _load_catalog(
+async def _catalog_page_items(
     context: ContextTypes.DEFAULT_TYPE,
     user_id: str,
     lang: str,
     state: dict[str, Any],
-) -> tuple[list[Any], int, int, int, str]:
+    offset: int,
+) -> tuple[list[Any], int, str]:
+    """Fetch one page of a catalog list described by ``state``."""
+
     pool = _catalog_pool(context)
     if pool is None:
-        return [], 0, 1, 1, t(lang, "catalog_title")
+        return [], 0, t(lang, "catalog_title")
 
     mode = state.get("mode", "top")
-    page = max(1, int(state.get("page", 1)))
-    offset = (page - 1) * CATALOG_PAGE_SIZE
 
     if mode == "search":
         term = str(state.get("term", "")).strip()
@@ -482,8 +573,8 @@ async def _load_catalog(
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = t(lang, "catalog_search")
-    elif mode == "category":
+        return items, total, t(lang, "catalog_search")
+    if mode == "category":
         category = str(state.get("category", ""))
         items, total = await repository.list_catalog(
             pool,
@@ -493,8 +584,8 @@ async def _load_catalog(
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = category
-    elif mode == "city":
+        return items, total, category
+    if mode == "city":
         city = str(state.get("city", ""))
         items, total = await repository.list_catalog(
             pool,
@@ -504,8 +595,8 @@ async def _load_catalog(
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = city
-    elif mode == "favorites":
+        return items, total, city
+    if mode == "favorites":
         items, total = await repository.list_catalog(
             pool,
             user_id,
@@ -514,8 +605,8 @@ async def _load_catalog(
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = t(lang, "catalog_favorites")
-    elif mode == "new":
+        return items, total, t(lang, "catalog_favorites")
+    if mode == "new":
         items, total = await repository.list_catalog(
             pool,
             user_id,
@@ -523,41 +614,63 @@ async def _load_catalog(
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = t(lang, "catalog_new")
-    else:
-        items, total = await repository.list_catalog(
+        return items, total, t(lang, "catalog_new")
+    if mode == "near":
+        geo = _state_geo(state) or _stored_geo(context)
+        if geo is None:
+            return [], 0, t(lang, "catalog_near")
+        items, total = await repository.list_catalog_nearby(
             pool,
             user_id,
-            sort="rating",
+            geo["latitude"],
+            geo["longitude"],
+            radius_m=NEARBY_RADIUS_M,
             limit=CATALOG_PAGE_SIZE,
             offset=offset,
         )
-        title = t(lang, "catalog_top")
+        return items, total, t(lang, "catalog_near")
 
+    items, total = await repository.list_catalog(
+        pool,
+        user_id,
+        sort="rating",
+        limit=CATALOG_PAGE_SIZE,
+        offset=offset,
+    )
+    return items, total, t(lang, "catalog_top")
+
+
+async def _load_catalog(
+    context: ContextTypes.DEFAULT_TYPE,
+    user_id: str,
+    lang: str,
+    state: dict[str, Any],
+) -> tuple[list[Any], int, int, int, str]:
+    try:
+        page = max(1, int(state.get("page", 1)))
+    except (TypeError, ValueError):
+        page = 1
+    offset = (page - 1) * CATALOG_PAGE_SIZE
+
+    items, total, title = await _catalog_page_items(
+        context,
+        user_id,
+        lang,
+        state,
+        offset,
+    )
     pages = max(1, (total + CATALOG_PAGE_SIZE - 1) // CATALOG_PAGE_SIZE)
     if page > pages:
         page = pages
         state["page"] = page
         offset = (page - 1) * CATALOG_PAGE_SIZE
-        if mode == "search":
-            items, total = await repository.search_catalog(
-                pool,
-                user_id,
-                str(state.get("term", "")),
-                limit=CATALOG_PAGE_SIZE,
-                offset=offset,
-            )
-        else:
-            items, total = await repository.list_catalog(
-                pool,
-                user_id,
-                category=state.get("category") if mode == "category" else None,
-                city=state.get("city") if mode == "city" else None,
-                sort="newest" if mode == "new" else "rating",
-                favorites_only=mode == "favorites",
-                limit=CATALOG_PAGE_SIZE,
-                offset=offset,
-            )
+        items, total, title = await _catalog_page_items(
+            context,
+            user_id,
+            lang,
+            state,
+            offset,
+        )
         pages = max(1, (total + CATALOG_PAGE_SIZE - 1) // CATALOG_PAGE_SIZE)
     return items, total, page, pages, title
 
@@ -574,6 +687,18 @@ async def _catalog_list_payload(
         lang,
         state,
     )
+    if state.get("mode") == "near":
+        return (
+            _catalog_nearby_text(items, total, page, pages, lang),
+            catalog_nearby(
+                lang,
+                items,
+                page=page,
+                pages=pages,
+                back_callback=CALLBACK_CATALOG,
+            ),
+        )
+
     text = t(lang, "catalog_list_title", title=escape(title), total=total)
     if not items:
         text += "\n\n" + t(lang, "catalog_empty")
@@ -710,6 +835,117 @@ async def _show_catalog_reviews(
     )
 
 
+async def _prompt_location(query: Any, lang: str) -> None:
+    """Swap the current message for the "share my location" reply keyboard."""
+
+    await _replace(
+        query,
+        t(lang, "catalog_near_prompt"),
+        nearby_request_keyboard(lang),
+    )
+
+
+async def _nearby_payload(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    lang: str,
+    page: int,
+    geo: dict[str, float],
+) -> tuple[str, Any] | None:
+    """Build the nearby list payload, or None when the catalog is unavailable."""
+
+    if not _catalog_enabled(context):
+        return None
+    user_id = await _catalog_user_id(update, context, lang)
+    if user_id is None:
+        return None
+    state = _nearby_state(page, geo)
+    text, keyboard = await _catalog_list_payload(context, user_id, lang, state)
+    # Lets ``cat:list`` (the detail screen's back button) return to this list.
+    context.user_data["catalog_state"] = state
+    return text, keyboard
+
+
+async def on_location(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+) -> None:
+    """Handle a shared location (or venue) and list the closest places."""
+
+    if not _is_private(update):
+        await _reply_private_only(update)
+        return
+
+    message = update.effective_message
+    if message is None:
+        return
+
+    location = message.location
+    if location is None and message.venue is not None:
+        location = message.venue.location
+
+    record, _ = await _upsert(update, context)
+    lang = record.preferred_language
+    if record.status == "banned":
+        await message.reply_text(
+            t(lang, "banned"),
+            parse_mode="HTML",
+            reply_markup=ReplyKeyboardRemove(),
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
+    latitude = getattr(location, "latitude", None)
+    longitude = getattr(location, "longitude", None)
+    if not valid_coordinates(latitude, longitude):
+        await message.reply_text(
+            t(lang, "catalog_near_permission"),
+            parse_mode="HTML",
+            reply_markup=ReplyKeyboardRemove(),
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
+    if not _catalog_enabled(context):
+        await message.reply_text(
+            t(lang, "catalog_near_disabled"),
+            parse_mode="HTML",
+            reply_markup=_menu(context, lang, record.status),
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
+    geo = _store_geo(context, latitude, longitude)
+    # The reply keyboard can only be dismissed by its own message, so send a
+    # short confirmation first and keep the results as the last message.
+    await message.reply_text(
+        t(lang, "catalog_near_received"),
+        reply_markup=ReplyKeyboardRemove(),
+    )
+
+    try:
+        payload = await _nearby_payload(update, context, lang, 1, geo)
+    except Exception:
+        logger.exception("Nearby lookup failed")
+        payload = None
+    if payload is None:
+        await message.reply_text(
+            t(lang, "catalog_error"),
+            parse_mode="HTML",
+            reply_markup=_menu(context, lang, record.status),
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
+    text, keyboard = payload
+    await message.reply_text(
+        text,
+        reply_markup=keyboard,
+        parse_mode="HTML",
+        link_preview_options=NO_PREVIEW,
+    )
+
+
 async def _handle_catalog_callback(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -749,6 +985,35 @@ async def _handle_catalog_callback(
             user_id,
             {"mode": mode, "page": 1},
         )
+        return
+
+    if data == CALLBACK_CATALOG_NEAR:
+        await query.answer()
+        await _prompt_location(query, lang)
+        return
+
+    if is_nearby_callback(data):
+        try:
+            page = max(1, int(data.rsplit(":", 1)[1]))
+        except (IndexError, ValueError):
+            page = 1
+        geo = _stored_geo(context)
+        if geo is None:
+            # The user has no stored location (e.g. the bot was restarted).
+            await query.answer()
+            await _prompt_location(query, lang)
+            return
+        await query.answer()
+        try:
+            payload = await _nearby_payload(update, context, lang, page, geo)
+        except Exception:
+            logger.exception("Nearby pagination failed")
+            payload = None
+        if payload is None:
+            await _safe_edit(query, t(lang, "catalog_error"), catalog_nav_back(lang))
+            return
+        text, keyboard = payload
+        await _replace(query, text, keyboard)
         return
 
     if data == CALLBACK_CATALOG_CATS:
@@ -942,6 +1207,16 @@ async def on_text(
     if record.status == "banned":
         await message.reply_text(
             t(lang, "banned"),
+            parse_mode="HTML",
+            link_preview_options=NO_PREVIEW,
+        )
+        return
+
+    if (message.text or "").strip() in nearby_cancel_texts():
+        # Dismiss the "share my location" reply keyboard and restore the menu.
+        await message.reply_text(
+            t(lang, "catalog_near_cancelled"),
+            reply_markup=_menu(context, lang, record.status),
             parse_mode="HTML",
             link_preview_options=NO_PREVIEW,
         )

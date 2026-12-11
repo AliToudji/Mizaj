@@ -50,6 +50,10 @@ export interface Business {
   coverImageAttribution?: string | null;
   createdAt: string;
   updatedAt: string;
+  /** Coordinates are optional in the payload but required to place a business on the map. */
+  latitude?: number | null;
+  longitude?: number | null;
+  coverImageUrl?: string | null;
 }
 
 export interface BusinessImage {
@@ -136,6 +140,85 @@ export interface BusinessInput {
   address?: string | null;
   contacts: Record<string, string>;
   openingHours?: string | null;
+}
+
+/* ------------------------------------------------------------------
+   Geo / map (server-side clustering + viewport queries)
+   ------------------------------------------------------------------ */
+
+/** A business reduced to what the map needs, plus its distance from the query centre. */
+export interface GeoPoint {
+  id: string;
+  name: string;
+  slug: string;
+  kind: BusinessKind;
+  category: string;
+  city: string | null;
+  latitude: number;
+  longitude: number;
+  rating: number;
+  reviewCount: number;
+  coverImageUrl: string | null;
+  distanceMeters?: number | null;
+}
+
+/** `bbox` is `minLng,minLat,maxLng,maxLat` as required by the API. */
+export interface GeoPointsQuery {
+  bbox: string;
+  lat?: number;
+  lng?: number;
+  kind?: BusinessKind;
+  category?: string;
+  q?: string;
+  limit?: number;
+}
+
+export interface GeoPointsResponse {
+  items: GeoPoint[];
+  total: number;
+  truncated: boolean;
+}
+
+/** One grid cell. Business fields are only present when `count === 1`. */
+export interface GeoCluster {
+  latitude: number;
+  longitude: number;
+  count: number;
+  id?: string;
+  name?: string;
+  slug?: string;
+  kind?: BusinessKind;
+  rating?: number;
+  reviewCount?: number;
+  coverImageUrl?: string | null;
+}
+
+export interface GeoClustersQuery {
+  bbox: string;
+  zoom: number;
+  kind?: BusinessKind;
+  category?: string;
+  q?: string;
+}
+
+export interface GeoClustersResponse {
+  items: GeoCluster[];
+  total: number;
+}
+
+export interface NearbyQuery {
+  lat: number;
+  lng: number;
+  radius?: number;
+  limit?: number;
+  kind?: BusinessKind;
+  category?: string;
+}
+
+export interface NearbyResponse {
+  center: { latitude: number; longitude: number };
+  radiusMeters: number;
+  items: GeoPoint[];
 }
 
 export interface BusinessQuery {

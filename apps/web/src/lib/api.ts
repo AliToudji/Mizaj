@@ -4,8 +4,14 @@ import type {
   BusinessDetail,
   BusinessInput,
   BusinessQuery,
+  GeoClustersQuery,
+  GeoClustersResponse,
+  GeoPointsQuery,
+  GeoPointsResponse,
   HomeData,
   MetaData,
+  NearbyQuery,
+  NearbyResponse,
   PagedBusinesses,
   PagedPeople,
   PersonDetail,
@@ -192,6 +198,47 @@ export const api = {
 
   getMeta(): Promise<MetaData> {
     return request<MetaData>('/api/meta');
+  },
+
+  /** Viewport query for individual businesses (`zoom >= 14`). */
+  geoPoints(params: GeoPointsQuery): Promise<GeoPointsResponse> {
+    return request<GeoPointsResponse>(
+      `/api/geo/points${buildQuery({
+        bbox: params.bbox,
+        lat: params.lat,
+        lng: params.lng,
+        kind: params.kind,
+        category: params.category,
+        q: params.q,
+        limit: params.limit,
+      })}`,
+    );
+  },
+
+  /** Server-side grid clustering for wide viewports (`zoom < 14`). */
+  geoClusters(params: GeoClustersQuery): Promise<GeoClustersResponse> {
+    return request<GeoClustersResponse>(
+      `/api/geo/clusters${buildQuery({
+        bbox: params.bbox,
+        zoom: params.zoom,
+        kind: params.kind,
+        category: params.category,
+        q: params.q,
+      })}`,
+    );
+  },
+
+  nearby(params: NearbyQuery): Promise<NearbyResponse> {
+    return request<NearbyResponse>(
+      `/api/businesses/nearby${buildQuery({
+        lat: params.lat,
+        lng: params.lng,
+        radius: params.radius,
+        limit: params.limit,
+        kind: params.kind,
+        category: params.category,
+      })}`,
+    );
   },
 
   getFavorites(): Promise<{ items: Business[] }> {

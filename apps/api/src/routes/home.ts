@@ -1,14 +1,42 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
+import { TtlCache } from '../cache.js';
 import { getHome, searchAll, searchSuggestions } from '../services/businesses.js';
 
 const searchQuery = z.object({
   q: z.string().max(100).optional().default(''),
 });
 
+const HOME_CACHE_TTL_MS = 60_000;
+
+type HomePayload = Awaited<ReturnType<typeof getHome>>;
+type MetaPayload = {
+  categories: Array<{ category: string; count: number }>;
+  cities: Array<{ city: string; count: number }>;
+  kinds: string[];
+};
+
 export async function homeRoutes(app: FastifyInstance): Promise<void> {
+  // Per-app caches: the home payload carries per-user `isFavorite` flags, so
+  // only the anonymous variant is ever cached. Authenticated requests always
+  // hit the database and are marked private.
+  const homeCache = new TtlCache<HomePayload>({ ttlMs: HOME_CACHE_TTL_MS, maxEntries: 2 });
+  const metaCache = new TtlCache<MetaPayload>({ ttlMs: HOME_CACHE_TTL_MS, maxEntries: 2 });
+
   app.get('/api/home', { preHandler: app.optionalAuth }, async (request, reply) => {
-    const data = await getHome(app.db, request.auth?.userId ?? null);
+    const userId = request.auth?.userId ?? null;
+    if (userId) {
+      reply.header('cache-control', 'private, no-store');
+      const data = await getHome(app.db, userId);
+      return reply.send({ ok: true, data });
+    }
+
+    reply.header('cache-control', 'public, max-age=30');
+    const cached = homeCache.get('anon');
+    if (cached) return reply.send({ ok: true, data: cached });
+
+    const data = await getHome(app.db, null);
+    homeCache.set('anon', data);
     return reply.send({ ok: true, data });
   });
 
@@ -25,6 +53,10 @@ export async function homeRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get('/api/meta', async (_request, reply) => {
+    reply.header('cache-control', 'public, max-age=30');
+    const cached = metaCache.get('all');
+    if (cached) return reply.send({ ok: true, data: cached });
+
     const [categories, cities] = await Promise.all([
       app.db.query(
         `select category, count(*)::int as count
@@ -42,19 +74,19 @@ export async function homeRoutes(app: FastifyInstance): Promise<void> {
       ),
     ]);
 
-    return reply.send({
-      ok: true,
-      data: {
-        categories: categories.rows.map((row) => ({
-          category: row.category,
-          count: Number(row.count),
-        })),
-        cities: cities.rows.map((row) => ({
-          city: row.city,
-          count: Number(row.count),
-        })),
-        kinds: ['store', 'place', 'service'],
-      },
-    });
+    const data: MetaPayload = {
+      categories: categories.rows.map((row) => ({
+        category: row.category,
+        count: Number(row.count),
+      })),
+      cities: cities.rows.map((row) => ({
+        city: row.city,
+        count: Number(row.count),
+      })),
+      kinds: ['store', 'place', 'service'],
+    };
+    metaCache.set('all', data);
+
+    return reply.send({ ok: true, data });
   });
 }

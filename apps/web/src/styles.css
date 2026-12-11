@@ -3197,3 +3197,418 @@ ol {
     overflow: hidden;
   }
 }
+
+/* ------------------------------------------------------------
+   Map page (/map) — fills the shell between header and bottom nav
+   ------------------------------------------------------------ */
+
+.map-page {
+  position: fixed;
+  z-index: 30;
+  top: calc(var(--header-h) + env(safe-area-inset-top));
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom));
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  max-width: var(--shell-w);
+  overflow: hidden;
+  background: var(--wa-surface-2);
+  isolation: isolate;
+}
+
+/* leaflet.css ships in the lazy map chunk, so keep these overrides specific. */
+.map-page .map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  background: var(--wa-surface-2);
+  font-family: inherit;
+}
+
+/* Leaflet keeps its own LTR geometry; Arabic copy is restored inside popups. */
+.map-page .leaflet-container {
+  direction: ltr;
+  font-family: inherit;
+  background: var(--wa-surface-2);
+}
+
+.map-page .leaflet-popup-content-wrapper {
+  background: var(--wa-surface);
+  color: var(--wa-text);
+  border: 1px solid var(--wa-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.map-page .leaflet-popup-tip {
+  background: var(--wa-surface);
+}
+
+.map-page .leaflet-popup-content {
+  direction: rtl;
+  text-align: right;
+  margin: 12px 14px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.map-page .leaflet-container a.leaflet-popup-close-button {
+  left: 4px;
+  right: auto;
+  width: 20px;
+  height: 20px;
+  color: var(--wa-text-3);
+  font-size: 18px;
+  line-height: 18px;
+}
+
+.map-page .leaflet-control-container .leaflet-control-attribution {
+  direction: ltr;
+  padding: 1px 6px;
+  border-radius: 8px 0 0 0;
+  background: color-mix(in srgb, var(--wa-surface) 84%, transparent);
+  color: var(--wa-text-2);
+  font-family: inherit;
+  font-size: 10px;
+}
+
+.map-page .leaflet-control-container .leaflet-control-attribution a {
+  color: var(--wa-link);
+}
+
+:root[data-theme='dark'] .map-page .leaflet-tile-pane {
+  filter: brightness(0.76) contrast(1.06) saturate(0.82);
+}
+
+/* --- markers (divIcon only, so Vite never has to resolve marker images) --- */
+
+.map-page .map-cluster-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 26%, #12b886, var(--wa-green) 72%);
+  border: 2.5px solid rgba(255, 255, 255, 0.92);
+  box-shadow: 0 6px 16px rgba(4, 52, 44, 0.35);
+  color: #fff;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease);
+}
+
+.map-page .map-cluster-icon:hover {
+  transform: scale(1.07);
+}
+
+.map-page .map-pin-icon {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--wa-surface);
+  border: 2px solid var(--wa-green);
+  box-shadow: 0 4px 10px rgba(4, 52, 44, 0.28);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: transform 0.16s var(--ease);
+}
+
+.map-page .map-pin-icon:hover {
+  transform: scale(1.08);
+}
+
+.map-page .map-pin-focus {
+  background: var(--wa-green);
+  border-color: #fff;
+  color: #fff;
+  font-size: 17px;
+  animation: mapPinPulse 1.8s ease-in-out infinite;
+}
+
+@keyframes mapPinPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--wa-green) 26%, transparent),
+      0 8px 18px rgba(4, 52, 44, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 11px color-mix(in srgb, var(--wa-green) 10%, transparent),
+      0 8px 18px rgba(4, 52, 44, 0.35);
+  }
+}
+
+.map-page .map-user-icon {
+  background: transparent;
+}
+
+.map-page .map-user-dot {
+  display: block;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #2f8ef7;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 5px rgba(47, 142, 247, 0.24), 0 4px 10px rgba(0, 0, 0, 0.28);
+}
+
+/* --- popup body --- */
+
+.map-popup {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 176px;
+}
+
+.map-popup-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--wa-text);
+}
+
+.map-popup-meta {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--wa-text-2);
+}
+
+.map-popup-rating {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--wa-text-2);
+}
+
+.map-page .map-popup-reviews {
+  color: var(--wa-text-3);
+  font-weight: 600;
+}
+
+.map-page .map-popup-link {
+  margin-top: 4px;
+  color: #fff;
+  padding: 8px 12px;
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+/* --- floating controls --- */
+
+.map-overlay-top {
+  position: absolute;
+  z-index: 900;
+  top: 10px;
+  inset-inline: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.map-overlay-top > * {
+  pointer-events: auto;
+}
+
+.map-overlay-top .chips {
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+}
+
+.map-overlay-top .chip {
+  box-shadow: var(--shadow-sm);
+}
+
+.map-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 999px;
+  background: var(--wa-surface);
+  border: 1px solid var(--wa-border);
+  box-shadow: var(--shadow-md);
+  color: var(--wa-text-2);
+}
+
+.map-search input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--wa-text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.map-search input::placeholder {
+  color: var(--wa-text-3);
+  font-weight: 500;
+}
+
+.map-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.map-search-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--wa-surface-2);
+  color: var(--wa-text-2);
+}
+
+.map-hud {
+  position: absolute;
+  z-index: 900;
+  inset-inline: 10px;
+  bottom: 26px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.map-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wa-surface) 92%, transparent);
+  border: 1px solid var(--wa-border);
+  box-shadow: var(--shadow-sm);
+  color: var(--wa-text-2);
+  font-size: 12px;
+  font-weight: 700;
+  pointer-events: auto;
+}
+
+.map-controls {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.map-zoom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.map-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 40px;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--wa-surface);
+  border: 1px solid var(--wa-border);
+  box-shadow: var(--shadow-md);
+  color: var(--wa-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  transition: background 0.16s var(--ease), transform 0.16s var(--ease);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.map-control:hover {
+  background: var(--wa-surface-2);
+}
+
+.map-control:active {
+  transform: scale(0.95);
+}
+
+.map-control:disabled {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.map-zoom .map-control {
+  width: 40px;
+  padding: 0;
+  border-radius: 12px;
+}
+
+.map-status {
+  position: absolute;
+  z-index: 920;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--wa-surface) 94%, transparent);
+  border: 1px solid var(--wa-border);
+  box-shadow: var(--shadow-md);
+  color: var(--wa-text-2);
+  font-size: 12.5px;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.map-empty {
+  position: absolute;
+  z-index: 910;
+  inset-inline: 16px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.map-empty .empty-state {
+  background: color-mix(in srgb, var(--wa-surface) 96%, transparent);
+  box-shadow: var(--shadow-md);
+}
+
+.map-error {
+  position: absolute;
+  z-index: 910;
+  inset-inline: 10px;
+  bottom: 82px;
+}
+
+.map-error .inline-error {
+  margin-top: 0;
+  box-shadow: var(--shadow-md);
+  background: color-mix(in srgb, var(--wa-danger) 8%, var(--wa-surface));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-pin-focus {
+    animation: none;
+  }
+}
+
+@media (min-width: 520px) {
+  .map-page {
+    top: calc(var(--header-h) + env(safe-area-inset-top) + 18px);
+    bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 18px);
+  }
+}
+
+.map-page-loading {
+  display: grid;
+  place-items: center;
+  background: var(--wa-bg-soft);
+}

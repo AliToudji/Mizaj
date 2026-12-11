@@ -2,8 +2,17 @@
 
 from __future__ import annotations
 
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from urllib.parse import quote
 
+from telegram import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+    WebAppInfo,
+)
+
+from .geo import format_distance
 from .i18n import t
 
 CALLBACK_MAIN = "menu:main"
@@ -22,9 +31,15 @@ CALLBACK_CATALOG_CATS = "cat:cats"
 CALLBACK_CATALOG_CITIES = "cat:cities"
 CALLBACK_CATALOG_SEARCH = "cat:search"
 CALLBACK_CATALOG_FAVS = "cat:favs"
+CALLBACK_CATALOG_NEAR = "cat:near"
 CALLBACK_CATALOG_BACK = "cat:back"
 
 CATALOG_PREFIX = "cat:"
+NEARBY_PREFIX = "cat:near"
+
+# The Mini App map page lives on the production origin. It is only used as a
+# fallback when WEBAPP_ORIGIN is not configured for the running bot.
+DEFAULT_WEBAPP_ORIGIN = "https://mizaj.asynctric.cc.cd"
 
 VALID_CALLBACKS = {
     CALLBACK_MAIN,
@@ -43,15 +58,33 @@ VALID_CALLBACKS = {
     CALLBACK_CATALOG_CITIES,
     CALLBACK_CATALOG_SEARCH,
     CALLBACK_CATALOG_FAVS,
+    CALLBACK_CATALOG_NEAR,
     CALLBACK_CATALOG_BACK,
 }
 
+# ``cat:near`` is deliberately absent: browsing the directory (including the
+# nearby list) stays available to ``pending`` accounts, exactly like the rest
+# of the catalog callbacks.
 ACTIVE_ONLY_CALLBACKS = {
     CALLBACK_STATS,
     CALLBACK_WORKS,
     CALLBACK_POSTS,
     CALLBACK_RATINGS,
 }
+
+
+def nearby_callback(page: int | None = None) -> str:
+    """Build the nearby-list callback id for a page (1-based)."""
+
+    if page is None or page <= 1:
+        return CALLBACK_CATALOG_NEAR
+    return f"{NEARBY_PREFIX}:{page}"
+
+
+def is_nearby_callback(data: str) -> bool:
+    """True for ``cat:near`` and any ``cat:near:<page>`` payload."""
+
+    return data == CALLBACK_CATALOG_NEAR or data.startswith(NEARBY_PREFIX + ":")
 
 
 def main_menu(
@@ -186,6 +219,12 @@ def catalog_menu(
             InlineKeyboardButton(
                 t(lang, "catalog_new"),
                 callback_data=CALLBACK_CATALOG_NEW,
+            ),
+        ],
+        [
+            InlineKeyboardButton(
+                t(lang, "catalog_near"),
+                callback_data=CALLBACK_CATALOG_NEAR,
             ),
         ],
         [
@@ -345,6 +384,104 @@ def catalog_list(
     return InlineKeyboardMarkup(rows)
 
 
+def nearby_request_keyboard(lang: str) -> ReplyKeyboardMarkup:
+    """Reply keyboard asking the user to share a location.
+
+    Reply keyboards replace the user's bottom keyboard, so handlers must send a
+    ``ReplyKeyboardRemove`` once the location (or a cancel) arrives.
+    """
+
+    return ReplyKeyboardMarkup(
+        [
+            [KeyboardButton(t(lang, "catalog_near_share"), request_location=True)],
+            [KeyboardButton(t(lang, "catalog_near_cancel"))],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=True,
+        is_persistent=False,
+        input_field_placeholder=t(lang, "catalog_near_share"),
+    )
+
+
+def nearby_cancel_texts() -> set[str]:
+    """Every localised label of the reply keyboard's cancel button."""
+
+    return {t("ar", "catalog_near_cancel"), t("en", "catalog_near_cancel")}
+
+
+def catalog_nearby(
+    lang: str,
+    businesses: list,
+    *,
+    page: int = 1,
+    pages: int = 1,
+    back_callback: str = CALLBACK_CATALOG,
+) -> InlineKeyboardMarkup:
+    """Inline list of nearby places, each labelled with its distance."""
+
+    rows: list[list[InlineKeyboardButton]] = []
+    for business in businesses:
+        distance = format_distance(getattr(business, "distance_m", None), lang)
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    f"{_short(business.name, 30)} · {distance}",
+                    callback_data=f"cat:b:{business.id}",
+                )
+            ]
+        )
+
+    nav: list[InlineKeyboardButton] = []
+    if pages > 1 and page > 1:
+        nav.append(
+            InlineKeyboardButton(
+                t(lang, "catalog_prev"),
+                callback_data=nearby_callback(page - 1),
+            )
+        )
+    if pages > 1 and page < pages:
+        nav.append(
+            InlineKeyboardButton(
+                t(lang, "catalog_next"),
+                callback_data=nearby_callback(page + 1),
+            )
+        )
+    if nav:
+        rows.append(nav)
+
+    rows.append(
+        [
+            InlineKeyboardButton(
+                t(lang, "catalog_near_refresh"),
+                callback_data=CALLBACK_CATALOG_NEAR,
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                t(lang, "btn_back"),
+                callback_data=back_callback,
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(rows)
+
+
+def map_url(business, webapp_url: str | None = None) -> str | None:
+    """Mini App map link for a business, or None without coordinates."""
+
+    latitude = getattr(business, "latitude", None)
+    longitude = getattr(business, "longitude", None)
+    if latitude is None or longitude is None:
+        return None
+    slug = getattr(business, "slug", None)
+    if not slug:
+        return None
+    base = (webapp_url or DEFAULT_WEBAPP_ORIGIN).rstrip("/")
+    return f"{base}/map?focus={quote(str(slug), safe='')}"
+
+
 def catalog_business(
     lang: str,
     business,
@@ -385,6 +522,16 @@ def catalog_business(
                     web_app=WebAppInfo(
                         url=webapp_url.rstrip("/") + f"/business/{business.slug}"
                     ),
+                )
+            ]
+        )
+    map_link = map_url(business, webapp_url)
+    if map_link:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    t(lang, "catalog_map"),
+                    url=map_link,
                 )
             ]
         )

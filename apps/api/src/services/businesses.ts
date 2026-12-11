@@ -228,7 +228,8 @@ export async function getBusiness(
   );
 
   const imagesResult = await db.query(
-    `select id, url, source, license, attribution, caption, is_cover, sort_order
+    `select id, url, source, license, attribution, caption, match_type,
+            source_url, uploaded_by, width, height, is_cover, sort_order
      from business_images
      where business_id = $1
      order by is_cover desc, sort_order asc, created_at asc`,

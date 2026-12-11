@@ -133,8 +133,8 @@ describe('Mizaj API', { skip: !testDatabaseUrl }, () => {
     assert.ok(listBody.data.items.some((item: { id: string }) => item.id === businessId));
 
     await app.db.query(
-      `insert into business_images (business_id, url, license, attribution, caption, is_cover)
-       values ($1, $2, 'CC BY-SA 4.0', 'Wikimedia Commons', 'صورة توضيحية', true)`,
+      `insert into business_images (business_id, url, license, attribution, caption, match_type, is_cover)
+       values ($1, $2, 'CC BY-SA 4.0', 'Wikimedia Commons', 'صورة توضيحية', 'exact', true)`,
       [businessId, 'https://example.com/cover.jpg'],
     );
     const detail = await app.inject({ method: 'GET', url: `/api/businesses/${businessId}` });
@@ -142,6 +142,7 @@ describe('Mizaj API', { skip: !testDatabaseUrl }, () => {
     assert.equal(detail.json().data.business.coverImageUrl, 'https://example.com/cover.jpg');
     assert.equal(detail.json().data.images.length, 1);
     assert.equal(detail.json().data.images[0].isCover, true);
+    assert.equal(detail.json().data.images[0].matchType, 'exact');
 
     const withCover = await app.inject({
       method: 'GET',

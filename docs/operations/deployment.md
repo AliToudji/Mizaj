@@ -82,6 +82,8 @@ node dist/scripts/seed.js --clear
 | `CORS_ORIGINS` | `https://mizaj.asynctric.cc.cd` |
 | `AUTH_MAX_AGE_SECONDS` | `86400` |
 | `LOG_LEVEL` | `info` |
+| `UPLOAD_DIR` | `/opt/mizaj/api/uploads` — صور أصحاب الأنشطة |
+| `MAX_UPLOAD_MB` | `5` — الحد بعد ضغط الصورة في المتصفح |
 
 > لا تُرفع هذه القيم إلى Git، ولا تُطبع في السجلات أو المحادثات.
 
@@ -93,6 +95,7 @@ node dist/scripts/seed.js --clear
 
 ```text
 /opt/mizaj/api/            # الكود والبناء والاعتماديات
+/opt/mizaj/api/uploads/    # الصور المرفوعة (خارج Git، يملكها mizaj)
 /etc/mizaj/api.env         # الأسرار (600)
 /etc/systemd/system/mizaj-api.service
 ```
@@ -108,8 +111,9 @@ tar --exclude=node_modules --exclude=.env -czf - . \
 
 # على السيرفر
 cd /opt/mizaj/api
-npm ci --omit=dev
+mkdir -p uploads
 chown -R mizaj:mizaj /opt/mizaj/api
+npm ci --omit=dev
 systemctl restart mizaj-api
 ```
 
@@ -125,6 +129,16 @@ node dist/scripts/migrate.js
 
 - `migrations/002_catalog.sql` يضيف حقول المصدر والإحداثيات والترخيص وجدول `business_images`.
 - `migrations/003_users_updated_at.sql` يصلح عمود `users.updated_at` المفقود؛ بدونه يفشل كل تسجيل دخول من تلغرام بـ500.
+- `migrations/004_geo_engagement.sql` يضيف المشاهدات وحقول الخريطة.
+- `migrations/005_social_media.sql` يضيف `follows` و`activities` وحقول `match_type`/`source_url`/`uploaded_by` للصور.
+
+بعد الترحيل، املأ صور Wikimedia الناقصة (السكربت idempotent ويحفظ الترخيص والإسناد):
+
+```bash
+cd /opt/mizaj/api
+node dist/scripts/fetch-commons-images.js --dry-run
+node dist/scripts/fetch-commons-images.js --limit=200 --max-per-business=3
+```
 - المستورد idempotent ويعتمد `(source, source_id)`، ويمكن تشغيله أكثر من مرة بأمان:
 
 ```bash
@@ -164,6 +178,7 @@ RestartSec=3
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
+ReadWritePaths=/opt/mizaj/api/uploads
 ProtectHome=true
 
 [Install]

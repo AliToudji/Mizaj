@@ -57,5 +57,8 @@ Thumbs.db
 *.sqlite3
 *.db
 
+# صور مرفوعة محليًا
+uploads/
+
 # Wrangler المؤقت
 .wrangler/

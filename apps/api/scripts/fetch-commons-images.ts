@@ -600,6 +600,7 @@ async function insertImage(
   business: BusinessRow,
   candidate: ScoredCandidate,
   cover: boolean,
+  sortOrder: number,
 ): Promise<boolean> {
   const result = await pool.query(
     `insert into business_images (
@@ -615,7 +616,7 @@ async function insertImage(
       attributionFor(candidate),
       captionFor(business, candidate),
       cover,
-      business.max_sort + 1,
+      sortOrder,
       matchTypeFor(candidate),
       candidate.width,
       candidate.height,
@@ -684,6 +685,7 @@ async function main(): Promise<void> {
       }
 
       let needsCover = !business.has_cover && business.image_count === 0;
+      let nextSort = business.max_sort + 1;
       for (const candidate of picks) {
         assigned += 1;
         const cover = needsCover;
@@ -694,13 +696,15 @@ async function main(): Promise<void> {
         if (dryRun) {
           if (cover) covers += 1;
           needsCover = false;
+          nextSort += 1;
           continue;
         }
-        const ok = await insertImage(pool, business, candidate, cover);
+        const ok = await insertImage(pool, business, candidate, cover, nextSort);
         if (ok) {
           inserted += 1;
           if (cover) covers += 1;
           needsCover = false;
+          nextSort += 1;
         }
       }
 

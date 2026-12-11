@@ -81,7 +81,8 @@ const USER_AGENT =
 const ALLOWED_LICENSE =
   /^(cc0|public domain|pd-|no restrictions|cc by(?:-sa)? \d)/i;
 const BLOCKED_TITLE =
-  /(?:^|[\s_/])(map|plan|diagram|logo|coat[_ ]of[_ ]arms|flag|banner|seal|locator|screenshot|svg)(?:$|[\s_/.])|خريطة|شعار|علم/i;
+  /(?:^|[\s_/])(map|plan|diagram|logo|coat[_ ]of[_ ]arms|flag|banner|seal|locator|screenshot|svg|road[_ ]?sign|distances?)(?:$|[\s_/.])|خريطة|شعار|علم|لافتة|مسافات/i;
+const BLOCKED_CATEGORY = /road[_ ]?sign|distance[s]? marker/i;
 
 const TOPIC_PROFILES: Array<{ match: RegExp; words: string[] }> = [
   {
@@ -174,6 +175,7 @@ function metaValue(
 }
 
 function parseCoordinate(value: string): number | null {
+  if (value.trim() === '') return null;
   const number = Number(value);
   return Number.isFinite(number) ? number : null;
 }
@@ -219,6 +221,8 @@ function candidateFromPage(
   if (BLOCKED_TITLE.test(title)) return null;
 
   const meta = info.extmetadata;
+  const categories = metaValue(meta, 'Categories');
+  if (BLOCKED_CATEGORY.test(categories)) return null;
   const license = metaValue(meta, 'LicenseShortName');
   if (!ALLOWED_LICENSE.test(license)) return null;
 
@@ -251,7 +255,7 @@ function candidateFromPage(
     license,
     artist,
     description: metaValue(meta, 'ImageDescription'),
-    categories: metaValue(meta, 'Categories'),
+    categories,
     latitude: hasCoordinates ? metaLatitude : null,
     longitude: hasCoordinates ? metaLongitude : null,
     distanceMeters,
@@ -281,10 +285,14 @@ const GENERIC_NAME_WORDS = new Set([
   'supermarket', 'pharmacy', 'hospital', 'clinic', 'school', 'bank',
   'station', 'center', 'centre', 'company', 'group', 'service', 'services',
   'resort', 'spa', 'hostel', 'lodge', 'camp', 'camping', 'guesthouse',
-  'apartment', 'apartments', 'residence', 'suites', 'maison',
-  'مسجد', 'مطعم', 'فندق', 'مقهي', 'مقهى', 'كافيه', 'صيدليه', 'مستشفي',
+  'apartment', 'apartments', 'residence', 'suites', 'maison', 'museum',
+  'مسجد', 'جامع', 'مطعم', 'فندق', 'مقهي', 'مقهى', 'كافيه', 'صيدليه', 'مستشفي',
   'عياده', 'مدرسه', 'بنك', 'محطه', 'سوق', 'شركه', 'مؤسسه', 'مركز', 'محل',
+  'متحف', 'قصر', 'قلعه', 'زاويه', 'حديقه', 'مناره', 'نزل', 'مخيم', 'منتجع',
 ]);
+
+/** City/region names collected from the catalog; these are not distinctive business names. */
+const KNOWN_PLACES = new Set<string>();
 
 /**
  * True only when the file title carries the business's distinctive name.
@@ -297,6 +305,9 @@ function exactNameMatch(businessName: string, candidateTitle: string): boolean {
     .filter((token) => token.length >= 3 && !GENERIC_NAME_WORDS.has(token))
     .join(' ');
   if (name.replace(/\s/g, '').length < 4) return false;
+  // A business named after its city/region ("تمنراست") would otherwise match
+  // any photo of that place, including road signs and cityscapes.
+  if (KNOWN_PLACES.has(name)) return false;
   return normalizeNameText(candidateTitle).includes(name);
 }
 
@@ -381,16 +392,25 @@ function scoreCandidate(
   return { ...candidate, score, nameMatched, exactName, topicMatched };
 }
 
-async function fetchJson(url: string, attempts = 3): Promise<CommonsResponse> {
+let lastRequestAt = 0;
+
+async function throttleRequests(): Promise<void> {
+  const wait = 140 - (Date.now() - lastRequestAt);
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+  lastRequestAt = Date.now();
+}
+
+async function fetchJson(url: string, attempts = 4): Promise<CommonsResponse> {
   let lastError: unknown = null;
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     try {
+      await throttleRequests();
       const response = await fetch(url, {
         headers: { 'User-Agent': USER_AGENT, Accept: 'application/json' },
         signal: AbortSignal.timeout(20_000),
       });
       if (response.status === 429) {
-        await new Promise((resolve) => setTimeout(resolve, 1200 * (attempt + 1)));
+        await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
         continue;
       }
       if (!response.ok) {
@@ -399,7 +419,7 @@ async function fetchJson(url: string, attempts = 3): Promise<CommonsResponse> {
       return (await response.json()) as CommonsResponse;
     } catch (error) {
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)));
     }
   }
   throw lastError instanceof Error ? lastError : new Error('Commons request failed');
@@ -459,7 +479,7 @@ async function nameSearch(business: BusinessRow): Promise<CommonsPage[]> {
 
 async function pickImages(
   business: BusinessRow,
-  options: { radius: number; maxPerBusiness: number; minScore: number },
+  options: { radius: number; maxPerBusiness: number; minScore: number; debug?: boolean },
   usage: Map<string, number>,
 ): Promise<ScoredCandidate[]> {
   const pages = await geosearch(business, options.radius);
@@ -492,10 +512,28 @@ async function pickImages(
     candidates.push(scored);
   }
 
+  if (options.debug) {
+    console.log(
+      `    debug: geo=${pages.length}, search=${searched.length}, usable=${candidates.length}`,
+    );
+    for (const candidate of [...candidates].sort((a, b) => b.score - a.score).slice(0, 5)) {
+      console.log(
+        `    debug: score=${candidate.score} dist=${candidate.distanceMeters ?? '-'} ` +
+          `exact=${candidate.exactName} name=${candidate.nameMatched} topic=${candidate.topicMatched} ` +
+          `| ${candidate.title}`,
+      );
+    }
+  }
+
   const existingSlots = Math.max(0, options.maxPerBusiness - business.image_count);
   const seen = new Set<string>();
   return candidates
     .filter((candidate) => candidate.score >= options.minScore)
+    // The catalog already has illustrative/category images. This script now
+    // adds only photos we can tie to the place itself (exact or nearby).
+    .filter((candidate) => matchTypeFor(candidate) !== 'category')
+    // Do not reuse the same Commons photo across businesses in one run.
+    .filter((candidate) => !usage.has(candidate.url))
     .sort((a, b) => b.score - a.score)
     .filter((candidate) => {
       if (seen.has(candidate.url)) return false;
@@ -593,6 +631,7 @@ async function main(): Promise<void> {
 
   const dryRun = hasFlag('dry-run');
   const all = hasFlag('all');
+  const debug = hasFlag('debug');
   const limit = argNumber('limit', 100);
   const radius = argNumber('radius', 12_000);
   const maxPerBusiness = argNumber('max-per-business', 3);
@@ -602,6 +641,14 @@ async function main(): Promise<void> {
 
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
   const businesses = await loadBusinesses(pool, { limit, city, name, all, maxPerBusiness });
+  const placeRows = await pool.query<{ city: string }>(
+    `select distinct city from businesses
+     where status = 'published' and city is not null and city <> ''`,
+  );
+  for (const row of placeRows.rows) {
+    const place = normalizeNameText(row.city);
+    if (place.length >= 3) KNOWN_PLACES.add(place);
+  }
 
   console.log('Wikimedia Commons enrichment');
   console.log(`  mode: ${dryRun ? 'dry-run' : 'write'}`);
@@ -619,7 +666,11 @@ async function main(): Promise<void> {
     for (const [index, business] of businesses.entries()) {
       let picks: ScoredCandidate[] = [];
       try {
-        picks = await pickImages(business, { radius, maxPerBusiness, minScore }, usage);
+        picks = await pickImages(
+          business,
+          { radius, maxPerBusiness, minScore, debug },
+          usage,
+        );
       } catch (error) {
         console.warn(
           `  ! ${business.name}: ${error instanceof Error ? error.message : 'query failed'}`,

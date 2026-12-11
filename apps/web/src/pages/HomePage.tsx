@@ -120,8 +120,8 @@ export function HomePage() {
           <SectionHeader
             title="من متابعتك"
             subtitle="أماكن تفاعل معها الأشخاص الذين تتابعهم"
-            to="/people"
-            linkLabel="الأشخاص"
+            to="/following"
+            linkLabel="عرض الكل"
           />
           <div className="activity-list">
             {(data.followingFeed ?? []).map((activity) => (

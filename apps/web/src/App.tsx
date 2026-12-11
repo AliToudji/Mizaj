@@ -11,6 +11,7 @@ import { AboutPage } from './pages/AboutPage';
 import { AddPage } from './pages/AddPage';
 import { BusinessPage } from './pages/BusinessPage';
 import { FavoritesPage } from './pages/FavoritesPage';
+import { FollowingPage } from './pages/FollowingPage';
 import { HomePage } from './pages/HomePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { PeoplePage } from './pages/PeoplePage';
@@ -85,6 +86,7 @@ function AppRoutes() {
           />
           <Route path="people" element={<PeoplePage />} />
           <Route path="people/:id" element={<PersonPage />} />
+          <Route path="following" element={<FollowingPage />} />
           <Route path="business/:id" element={<BusinessPage />} />
           <Route path="search" element={<SearchPage />} />
           <Route path="add" element={<AddPage />} />

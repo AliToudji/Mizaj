@@ -29,6 +29,25 @@ function delay(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+function isTransientError(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 0 || error.status >= 500);
+}
+
+/** Retry network blips and cold-start 5xx responses without hiding real auth failures. */
+async function withTransientRetry<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientError(error) || attempt === attempts - 1) throw error;
+      await delay(900 * (attempt + 1));
+    }
+  }
+  throw lastError;
+}
+
 interface AuthResult {
   status: Exclude<AuthStatus, 'loading'>;
   user: User | null;
@@ -40,7 +59,7 @@ async function resolveAuth(): Promise<AuthResult> {
 
   if (initData) {
     try {
-      const result = await api.authTelegram(initData);
+      const result = await withTransientRetry(() => api.authTelegram(initData));
       setToken(result.token);
       return { status: 'authenticated', user: result.user, error: null };
     } catch (error) {
@@ -57,9 +76,19 @@ async function resolveAuth(): Promise<AuthResult> {
 
   if (getToken()) {
     try {
-      const result = await api.getMe();
+      const result = await withTransientRetry(() => api.getMe());
       return { status: 'authenticated', user: result.user, error: null };
-    } catch {
+    } catch (error) {
+      if (isTransientError(error)) {
+        return {
+          status: 'error',
+          user: null,
+          error:
+            error instanceof ApiError
+              ? error.message
+              : 'تعذّر الاتصال بالخادم. تحقق من الشبكة وحاول مجددًا.',
+        };
+      }
       clearToken();
     }
   }

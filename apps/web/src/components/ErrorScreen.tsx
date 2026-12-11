@@ -1,4 +1,5 @@
 import { RefreshCw, Send } from 'lucide-react';
+import mark from '../assets/mazaj-mark.png';
 import { openTelegramLink } from '../lib/telegram';
 
 interface ErrorScreenProps {
@@ -10,7 +11,7 @@ export function ErrorScreen({ message, onRetry }: ErrorScreenProps) {
   return (
     <div className="error-screen">
       <div className="error-illustration" aria-hidden="true">
-        <span>م</span>
+        <img src={mark} alt="" width={62} height={62} />
       </div>
       <h1>تعذّر فتح مزاج</h1>
       <p>{message}</p>

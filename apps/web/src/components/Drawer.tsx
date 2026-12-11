@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
+import mark from '../assets/mazaj-mark.png';
 import { useAuth } from '../context/AuthContext';
 import { fullName, formatDate } from '../lib/format';
 import { openTelegramLink } from '../lib/telegram';
@@ -75,7 +76,7 @@ export function Drawer({ open, onClose }: DrawerProps) {
           </button>
           <div className="drawer-brand">
             <span className="brand-mark" aria-hidden="true">
-              م
+              <img src={mark} alt="" width={30} height={30} />
             </span>
             <div>
               <div className="drawer-brand-title">مزاج</div>

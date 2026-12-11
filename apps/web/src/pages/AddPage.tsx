@@ -1,32 +1,77 @@
-import { CheckCircle2, Loader2, Plus, Sparkles } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  CheckCircle2,
+  ImagePlus,
+  Loader2,
+  MapPin,
+  Plus,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AuthGate } from '../components/AuthGate';
+import { LocationPicker, type Coordinates } from '../components/LocationPicker';
 import { PageHeading } from '../components/PageHeading';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
-import { ApiError } from '../lib/api';
+import { ApiError, api } from '../lib/api';
 import { CITIES, KIND_META, categoriesForKind } from '../lib/categories';
-import { useCreateBusiness } from '../lib/queries';
+import { prepareImage, type PreparedImage } from '../lib/images';
+import { useCreateBusiness, useMeta } from '../lib/queries';
 import type { BusinessKind } from '../types';
 
 export function AddPage() {
   const { status } = useAuth();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const { toast } = useToast();
   const createBusiness = useCreateBusiness();
+  const { data: meta } = useMeta();
 
   const [kind, setKind] = useState<BusinessKind>('store');
   const [name, setName] = useState('');
-  const [category, setCategory] = useState(categoriesForKind('store')[0]);
-  const [city, setCity] = useState('طرابلس');
+  const [category, setCategory] = useState('');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [whatsapp, setWhatsapp] = useState('');
   const [website, setWebsite] = useState('');
   const [description, setDescription] = useState('');
   const [openingHours, setOpeningHours] = useState('');
+  const [coordinates, setCoordinates] = useState<Coordinates | null>(null);
+  const [image, setImage] = useState<PreparedImage | null>(null);
+  const [preparingImage, setPreparingImage] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const categoriesFor = (value: BusinessKind): string[] => {
+    const dynamic =
+      meta?.kindCategories
+        ?.filter((item) => item.kind === value)
+        .map((item) => item.category) ?? [];
+    return dynamic.length > 0 ? dynamic : categoriesForKind(value);
+  };
+
+  const citiesFor = (value: BusinessKind): string[] => {
+    const dynamic =
+      meta?.kindCities?.filter((item) => item.kind === value).map((item) => item.city) ?? [];
+    return dynamic.length > 0 ? dynamic : CITIES;
+  };
+
+  const categories = categoriesFor(kind);
+  const cities = citiesFor(kind);
+
+  useEffect(() => {
+    if (!category && meta) {
+      setCategory(categoriesFor(kind)[0] ?? '');
+    }
+  }, [category, kind, meta]);
+
+  useEffect(() => {
+    if (!city && meta) {
+      setCity(citiesFor(kind)[0] ?? '');
+    }
+  }, [city, kind, meta]);
 
   if (status !== 'authenticated') {
     return (
@@ -43,7 +88,26 @@ export function AddPage() {
 
   const changeKind = (value: BusinessKind) => {
     setKind(value);
-    setCategory(categoriesForKind(value)[0]);
+    setCategory(categoriesFor(value)[0] ?? '');
+  };
+
+  const pickImage = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file) return;
+    setPreparingImage(true);
+    setError(null);
+    try {
+      const prepared = await prepareImage(file);
+      setImage(prepared);
+    } catch (imageError) {
+      const message =
+        imageError instanceof Error ? imageError.message : 'تعذّر تجهيز الصورة.';
+      setError(message);
+      toast(message, 'error');
+    } finally {
+      setPreparingImage(false);
+    }
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
@@ -54,8 +118,12 @@ export function AddPage() {
       setError('اكتب اسم النشاط (حرفان على الأقل).');
       return;
     }
-    if (!category || !city) {
-      setError('اختر التصنيف والمدينة.');
+    if (category.trim().length < 2) {
+      setError('اكتب التصنيف أو اختره من الاقتراحات.');
+      return;
+    }
+    if (city.trim().length < 2) {
+      setError('اكتب المدينة أو اخترها من الاقتراحات.');
       return;
     }
     if (!phone.trim() && !whatsapp.trim() && !website.trim()) {
@@ -72,14 +140,36 @@ export function AddPage() {
       const result = await createBusiness.mutateAsync({
         kind,
         name: name.trim(),
-        category,
-        city,
+        category: category.trim(),
+        city: city.trim(),
         address: address.trim() || null,
         description: description.trim() || null,
         openingHours: openingHours.trim() || null,
         contacts,
+        latitude: coordinates?.latitude ?? null,
+        longitude: coordinates?.longitude ?? null,
       });
-      toast('تمت إضافة نشاطك بنجاح', 'success');
+
+      let imageFailed = false;
+      if (image) {
+        try {
+          await api.uploadBusinessImage(result.business.id, {
+            dataUrl: image.dataUrl,
+            caption: null,
+          });
+          void queryClient.invalidateQueries({ queryKey: ['business'] });
+          void queryClient.invalidateQueries({ queryKey: ['home'] });
+        } catch {
+          imageFailed = true;
+        }
+      }
+
+      toast(
+        imageFailed
+          ? 'تمت إضافة النشاط، لكن تعذّر رفع الصورة. يمكنك إضافتها من صفحة النشاط.'
+          : 'تمت إضافة نشاطك بنجاح',
+        imageFailed ? 'info' : 'success',
+      );
       navigate(`/business/${result.business.slug || result.business.id}`);
     } catch (submitError) {
       const message =
@@ -92,7 +182,6 @@ export function AddPage() {
   };
 
   const KindIcon = KIND_META[kind].icon;
-  const categories = categoriesForKind(kind);
 
   return (
     <div className="page add-page">
@@ -150,23 +239,35 @@ export function AddPage() {
         <div className="form-grid">
           <label className="field">
             <span>التصنيف *</span>
-            <select value={category} onChange={(event) => setCategory(event.target.value)} required>
+            <input
+              list="category-options"
+              value={category}
+              onChange={(event) => setCategory(event.target.value)}
+              placeholder="اكتب أو اختر التصنيف"
+              maxLength={40}
+              required
+            />
+            <datalist id="category-options">
               {categories.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
+                <option key={item} value={item} />
               ))}
-            </select>
+            </datalist>
           </label>
           <label className="field">
             <span>المدينة *</span>
-            <select value={city} onChange={(event) => setCity(event.target.value)} required>
-              {CITIES.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
+            <input
+              list="city-options"
+              value={city}
+              onChange={(event) => setCity(event.target.value)}
+              placeholder="اكتب أو اختر المدينة"
+              maxLength={40}
+              required
+            />
+            <datalist id="city-options">
+              {cities.map((item) => (
+                <option key={item} value={item} />
               ))}
-            </select>
+            </datalist>
           </label>
         </div>
 
@@ -180,7 +281,65 @@ export function AddPage() {
           />
         </label>
 
-        <label className="field">
+        <div className="form-section-title form-section-title-spaced">
+          <MapPin size={19} />
+          موقع النشاط
+        </div>
+        <p className="form-hint">
+          حدد موقعك على الخريطة ليظهر للناس ويمكنهم فتح الاتجاهات مباشرة.
+        </p>
+        <LocationPicker
+          value={coordinates}
+          onChange={setCoordinates}
+          onClear={() => setCoordinates(null)}
+          city={city}
+        />
+
+        <div className="form-section-title form-section-title-spaced">
+          <ImagePlus size={19} />
+          صورة النشاط
+        </div>
+        <p className="form-hint">
+          صورة واحدة واضحة تكفي. تُضغط تلقائيًا قبل الرفع، ويمكنك إضافة المزيد من صفحة النشاط.
+        </p>
+        {image ? (
+          <div className="upload-preview">
+            <img src={image.dataUrl} alt="معاينة صورة النشاط" />
+            <div className="upload-preview-info">
+              <strong>{image.originalName}</strong>
+              <span>
+                {image.width} × {image.height} · جاهزة للرفع
+              </span>
+            </div>
+            <button
+              type="button"
+              className="icon-button"
+              onClick={() => setImage(null)}
+              aria-label="إزالة الصورة"
+            >
+              <X size={18} />
+            </button>
+          </div>
+        ) : (
+          <label className={`upload-drop ${preparingImage ? 'is-busy' : ''}`}>
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              hidden
+              onChange={(event) => void pickImage(event)}
+              disabled={preparingImage}
+            />
+            {preparingImage ? (
+              <Loader2 size={24} className="spin" />
+            ) : (
+              <ImagePlus size={24} />
+            )}
+            <strong>{preparingImage ? 'جارٍ تجهيز الصورة...' : 'اختر صورة من الجهاز'}</strong>
+            <span>JPG أو PNG أو WebP — حتى 20 ميغابايت</span>
+          </label>
+        )}
+
+        <label className="field field-spaced">
           <span>ساعات العمل</span>
           <input
             value={openingHours}
@@ -256,7 +415,7 @@ export function AddPage() {
           )}
         </button>
         <p className="form-terms">
-          بنشرك النشاط تؤكد أن البيانات صحيحة وأن لك الحق في نشرها.
+          بنشرك النشاط تؤكد أن البيانات صحيحة وأن لك الحق في نشر الصور.
         </p>
       </form>
     </div>

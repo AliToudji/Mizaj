@@ -45,6 +45,28 @@ export function usePerson(id: string | undefined) {
   });
 }
 
+export function useToggleFollow() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (userId: string) => api.toggleFollow(userId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['person'] });
+      void queryClient.invalidateQueries({ queryKey: ['people'] });
+      void queryClient.invalidateQueries({ queryKey: ['home'] });
+      void queryClient.invalidateQueries({ queryKey: ['following-feed'] });
+    },
+  });
+}
+
+export function useFollowingFeed(page = 1, enabled = true) {
+  return useQuery({
+    queryKey: ['following-feed', page],
+    queryFn: () => api.getFollowingFeed(page, 20),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useSearch(q: string) {
   return useQuery({
     queryKey: ['search', q],
@@ -169,6 +191,44 @@ export function useDeleteReview() {
       void queryClient.invalidateQueries({ queryKey: ['people'] });
       void queryClient.invalidateQueries({ queryKey: ['person'] });
     },
+  });
+}
+
+function invalidateBusinessMedia(
+  queryClient: ReturnType<typeof useQueryClient>,
+  businessId: string,
+) {
+  void queryClient.invalidateQueries({ queryKey: ['business', businessId] });
+  void queryClient.invalidateQueries({ queryKey: ['businesses'] });
+  void queryClient.invalidateQueries({ queryKey: ['home'] });
+  void queryClient.invalidateQueries({ queryKey: ['favorites'] });
+  void queryClient.invalidateQueries({ queryKey: ['my-businesses'] });
+  void queryClient.invalidateQueries({ queryKey: ['geo-points'] });
+  void queryClient.invalidateQueries({ queryKey: ['geo-clusters'] });
+}
+
+export function useUploadBusinessImage(businessId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { dataUrl: string; caption?: string | null }) =>
+      api.uploadBusinessImage(businessId, input),
+    onSuccess: () => invalidateBusinessMedia(queryClient, businessId),
+  });
+}
+
+export function useDeleteBusinessImage(businessId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (imageId: string) => api.deleteBusinessImage(imageId),
+    onSuccess: () => invalidateBusinessMedia(queryClient, businessId),
+  });
+}
+
+export function useSetBusinessCover(businessId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (imageId: string) => api.setBusinessCover(businessId, imageId),
+    onSuccess: () => invalidateBusinessMedia(queryClient, businessId),
   });
 }
 

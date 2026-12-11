@@ -1,7 +1,9 @@
 import type {
+  Activity,
   AuthResponse,
   Business,
   BusinessDetail,
+  BusinessImage,
   BusinessInput,
   BusinessQuery,
   GeoClustersQuery,
@@ -23,6 +25,17 @@ import type {
 
 const API_BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 const TOKEN_KEY = 'mizaj_token';
+
+/** Resolve catalog photos and owner uploads to a usable browser URL. */
+export function resolveMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (/^https:\/\//i.test(trimmed)) return trimmed;
+  if (/^\/uploads\/[a-z0-9][a-z0-9-]*\.(?:jpg|jpeg|png|webp)$/i.test(trimmed)) {
+    return `${API_BASE}${trimmed}`;
+  }
+  return null;
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -192,6 +205,42 @@ export const api = {
     return request<PersonDetail>(`/api/people/${encodeURIComponent(id)}`);
   },
 
+  toggleFollow(userId: string): Promise<{ following: boolean; followersCount: number }> {
+    return request<{ following: boolean; followersCount: number }>(
+      `/api/users/${encodeURIComponent(userId)}/follow`,
+      { method: 'POST' },
+    );
+  },
+
+  getFollowers(
+    userId: string,
+    page = 1,
+    limit = 30,
+  ): Promise<PagedPeople & { page: number; limit: number }> {
+    return request<PagedPeople & { page: number; limit: number }>(
+      `/api/users/${encodeURIComponent(userId)}/followers${buildQuery({ page, limit })}`,
+    );
+  },
+
+  getFollowing(
+    userId: string,
+    page = 1,
+    limit = 30,
+  ): Promise<PagedPeople & { page: number; limit: number }> {
+    return request<PagedPeople & { page: number; limit: number }>(
+      `/api/users/${encodeURIComponent(userId)}/following${buildQuery({ page, limit })}`,
+    );
+  },
+
+  getFollowingFeed(
+    page = 1,
+    limit = 20,
+  ): Promise<{ items: Activity[]; total: number; page: number; limit: number }> {
+    return request<{ items: Activity[]; total: number; page: number; limit: number }>(
+      `/api/feed/following${buildQuery({ page, limit })}`,
+    );
+  },
+
   getSearch(q: string): Promise<SearchResults> {
     return request<SearchResults>(`/api/search${buildQuery({ q })}`);
   },
@@ -272,6 +321,35 @@ export const api = {
   toggleFavorite(id: string): Promise<{ favorite: boolean }> {
     return request<{ favorite: boolean }>(
       `/api/businesses/${encodeURIComponent(id)}/favorite`,
+      { method: 'POST' },
+    );
+  },
+
+  uploadBusinessImage(
+    businessId: string,
+    input: { dataUrl: string; caption?: string | null },
+  ): Promise<{ image: BusinessImage }> {
+    return request<{ image: BusinessImage }>(
+      `/api/businesses/${encodeURIComponent(businessId)}/images`,
+      { method: 'POST', body: input },
+    );
+  },
+
+  deleteBusinessImage(
+    imageId: string,
+  ): Promise<{ deleted: boolean; coverImageId: string | null }> {
+    return request<{ deleted: boolean; coverImageId: string | null }>(
+      `/api/images/${encodeURIComponent(imageId)}`,
+      { method: 'DELETE' },
+    );
+  },
+
+  setBusinessCover(
+    businessId: string,
+    imageId: string,
+  ): Promise<{ image: BusinessImage }> {
+    return request<{ image: BusinessImage }>(
+      `/api/businesses/${encodeURIComponent(businessId)}/images/${encodeURIComponent(imageId)}/cover`,
       { method: 'POST' },
     );
   },

@@ -11,8 +11,10 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { fullName, formatNumber } from '../lib/format';
 import { useHome } from '../lib/queries';
+import { ActivityCard } from '../components/ActivityCard';
 import { BusinessCard } from '../components/BusinessCard';
 import { EmptyState } from '../components/EmptyState';
+import { FollowButton } from '../components/FollowButton';
 import { GuestBanner } from '../components/GuestBanner';
 import { SectionHeader } from '../components/SectionHeader';
 import { SkeletonList } from '../components/SkeletonList';
@@ -113,6 +115,22 @@ export function HomePage() {
         </div>
       )}
 
+      {status === 'authenticated' && data && (data.followingFeed ?? []).length > 0 && (
+        <section className="home-section following-section">
+          <SectionHeader
+            title="من متابعتك"
+            subtitle="أماكن تفاعل معها الأشخاص الذين تتابعهم"
+            to="/people"
+            linkLabel="الأشخاص"
+          />
+          <div className="activity-list">
+            {(data.followingFeed ?? []).map((activity) => (
+              <ActivityCard key={activity.id} activity={activity} compact />
+            ))}
+          </div>
+        </section>
+      )}
+
       <section className="home-section">
         <SectionHeader
           title="أُضيف حديثًا"
@@ -164,7 +182,32 @@ export function HomePage() {
         </section>
       )}
 
-      {data && data.people.length > 0 && (
+      {status === 'authenticated' && data && (data.suggestedPeople ?? []).length > 0 ? (
+        <section className="home-section">
+          <SectionHeader
+            title="أشخاص قد يعجبونك"
+            subtitle="تابعهم لتظهر تفاعلاتهم وأماكنهم هنا"
+            to="/people"
+          />
+          <div className="people-suggest-list">
+            {(data.suggestedPeople ?? []).map((person) => (
+              <article key={person.id} className="person-suggest-card">
+                <Link to={`/people/${person.id}`} className="person-suggest-main">
+                  <Avatar name={fullName(person)} photoUrl={person.photoUrl} size={48} />
+                  <span className="person-suggest-text">
+                    <strong>{fullName(person)}</strong>
+                    <small>
+                      {formatNumber(person.followersCount ?? 0)} متابع ·{' '}
+                      {formatNumber(person.reviewsCount ?? 0)} مراجعة
+                    </small>
+                  </span>
+                </Link>
+                <FollowButton user={person} />
+              </article>
+            ))}
+          </div>
+        </section>
+      ) : data && data.people.length > 0 ? (
         <section className="home-section">
           <SectionHeader title="أشخاص في مزاج" subtitle="أحدث المنضمين للمجتمع" to="/people" />
           <div className="people-strip">
@@ -172,12 +215,14 @@ export function HomePage() {
               <Link key={person.id} to={`/people/${person.id}`} className="person-chip">
                 <Avatar name={fullName(person)} photoUrl={person.photoUrl} size={54} />
                 <span className="person-chip-name">{person.firstName}</span>
-                <span className="person-chip-meta">{formatNumber(person.reviewsCount ?? 0)} مراجعة</span>
+                <span className="person-chip-meta">
+                  {formatNumber(person.reviewsCount ?? 0)} مراجعة
+                </span>
               </Link>
             ))}
           </div>
         </section>
-      )}
+      ) : null}
 
       <section className="home-cta">
         <div className="home-cta-icon" aria-hidden="true">

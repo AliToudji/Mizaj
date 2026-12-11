@@ -110,6 +110,15 @@ export function BusinessPage() {
   const imageCount = data?.images.length ?? 0;
   useEffect(() => {
     if (lightboxIndex === null) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [lightboxIndex]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
     const handleKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') setLightboxIndex(null);
       if (event.key === 'ArrowLeft' && imageCount > 1) {

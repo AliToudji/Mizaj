@@ -89,8 +89,6 @@ const steps = [
 ];
 
 export function AboutPage() {
-  const year = new Date().getFullYear();
-
   return (
     <div className="page about-page">
       <PageHeading title="حول مزاج" subtitle="دليل اجتماعي للأعمال والخدمات" icon={Compass} />
@@ -235,7 +233,7 @@ export function AboutPage() {
       <footer className="about-footer">
         <img src={mark} alt="" width={30} height={30} />
         <strong>مزاج — دليل اجتماعي داخل تلغرام</strong>
-        <span>صُنع بحب للمجتمع الليبي · © {year}</span>
+        <span>تم تطويره بكل حب من توجي علي</span>
       </footer>
     </div>
   );
